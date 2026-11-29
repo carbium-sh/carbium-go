@@ -161,9 +161,10 @@ func NewError(in ErrorInit) *Error {
 }
 
 // Five or more characters after the label: the 4-character prefix the dashboard shows (c_serv_AbCd) names a key and
-// is not one.
+// is not one. The label is cut wherever it appears, after a letter or a digit too (1c_acct_…), as carbium-rs does; a
+// longer word holding one loses its tail.
 var (
-	secretPattern       = regexp.MustCompile(`\b(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}`)
+	secretPattern       = regexp.MustCompile(`(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}`)
 	keyInURLPattern     = regexp.MustCompile(`(?i)((?:api[-_]?key|apiKey|token)=)[^&\s"'<>]+`)
 	subprotocolPattern  = regexp.MustCompile(`(api-key\.)[A-Za-z0-9_-]+`)
 	redactedPlaceholder = "${1}…"

@@ -702,3 +702,19 @@ func TestPlainSubscribeSendsTheFiltersAndReads(t *testing.T) {
 		t.Fatal("a refused filter set must fail before any call")
 	}
 }
+
+func TestAKeyIsRedactedWhereverItsLabelAppearsAndAURLKeepsItsLabel(t *testing.T) {
+	tail := "ABCDEFGHIJKLMNOP"
+	for in, want := range map[string]string{
+		"1c_acct_" + tail:                "1c_acct_…",  // a digit before the label let it through whole
+		"xc_serv_" + tail:                "xc_serv_…",  // and a letter
+		"x_c_serv_" + tail:               "x_c_serv_…", // \b let it through whole
+		"(c_acct_" + tail + ")":          "(c_acct_…)",
+		"dial ?api-key=" + tail + "&x=1": "dial ?api-key=…&x=1", // the label was lost: ?…
+		"sync" + "_acct_balance":         "sync" + "_acct_…",    // the accepted cost
+	} {
+		if got := redact(in); got != want {
+			t.Errorf("redact(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

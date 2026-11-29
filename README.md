@@ -101,7 +101,7 @@ Then poll `GetSignatureStatuses` and resend the same bytes until the block heigh
 `swap.LastValidBlockHeight`. The module never retries `SendTransaction`. Quote again (never re-sign the old message)
 when the blockhash expires or when `Swap` answers a route error that asks for a new quote.
 
-A quote also takes a cap on the accounts the swap instruction may carry and your own integrator fee:
+A quote also takes an account cap (the transaction loads, or the router instruction lists, at most this many) and your own integrator fee:
 
 ```go
 capped, err := c.Quote(ctx, carbium.QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn: "100000000", SlippageBps: 50,

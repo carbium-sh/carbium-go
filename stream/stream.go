@@ -54,9 +54,10 @@ func (e *Error) Error() string { return "carbium stream: " + e.Kind + ": " + e.M
 // Unwrap returns the gRPC error the service sent.
 func (e *Error) Unwrap() error { return e.cause }
 
-var secret = regexp.MustCompile(`\b(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}|((?i)api[-_]?key|token)=[^&\s"'<>]+`)
+// A key wherever its label appears, as carbium-rs cuts it, or a key-bearing URL part, which keeps its label.
+var secret = regexp.MustCompile(`(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}|((?i)(?:api[-_]?key|token)=)[^&\s"'<>]+`)
 
-func redact(s string) string { return secret.ReplaceAllString(s, "${1}…") }
+func redact(s string) string { return secret.ReplaceAllString(s, "${1}${2}…") }
 
 func newError(kind string, code codes.Code, msg string, cause error) *Error {
 	return &Error{Kind: kind, Code: code, Message: redact(msg), cause: cause}

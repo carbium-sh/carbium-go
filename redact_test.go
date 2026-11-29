@@ -60,6 +60,22 @@ func TestNoKeyOrSecretSurvivesInAnErrorOrTheClient(t *testing.T) {
 	}
 }
 
+func TestAKeyIsRedactedWhereverItsLabelAppears(t *testing.T) {
+	tail := "ABCDEFGHIJKLMNOP"
+	for in, want := range map[string]string{
+		"1c_acct_" + tail:  "1c_acct_…",  // a digit before the label let it through whole
+		"xc_serv_" + tail:  "xc_serv_…",  // and a letter
+		"x_c_serv_" + tail: "x_c_serv_…", // \b let it through whole
+		"_whsec_" + tail:   "_whsec_…",
+		"id=_c_acct_" + tail + " and (c_serv_" + tail + ")":      "id=_c_acct_… and (c_serv_…)",
+		"sync" + "_acct_balance and magi" + "c_serv_" + "status": "sync" + "_acct_… and magi" + "c_serv_…", // the accepted cost
+	} {
+		if got := RedactSecrets(in); got != want {
+			t.Errorf("RedactSecrets(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestTheDashboardPrefixStaysReadable(t *testing.T) {
 	if got := RedactSecrets("keys c_serv_AbCd and c_acct_Zz99"); got != "keys c_serv_AbCd and c_acct_Zz99" {
 		t.Fatal(got)
