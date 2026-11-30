@@ -101,6 +101,15 @@ Then poll `GetSignatureStatuses` and resend the same bytes until the block heigh
 `swap.LastValidBlockHeight`. The module never retries `SendTransaction`. Quote again (never re-sign the old message)
 when the blockhash expires or when `Swap` answers a route error that asks for a new quote.
 
+Check a swap transaction before your wallet signs it: a tampered answer can take more than the quote says. Sign only a
+version 0 transaction that your wallet alone signs and pays for and that holds nothing but a compute-unit limit and price
+under your cap, idempotent creates of your own token accounts, and one Carbium Router instruction
+(`cqXpiki8fwAWY72xtzqPLmstzf3MZ4kjJBhRatZrWMs`), last, carrying the quote's input, a floor at least its minimum and route
+legs that spend exactly their share; then simulate it on an RPC you trust and sign only if your output rises by at least
+the minimum and nothing else of yours falls. The TypeScript SDK's `swapRefusals` and `swapBalanceRefusals` make both
+checks and are the reference for the byte layout:
+https://github.com/carbium-sh/carbium-js/blob/main/packages/sdk/src/swap-check.ts
+
 A quote also takes an account cap (the transaction loads, or the router instruction lists, at most this many) and your own integrator fee:
 
 ```go
