@@ -655,3 +655,42 @@ func TestAQuoteSendsTheAccountCapAndTheIntegratorFeeByTheirLongNamesAndTypesTheF
 		t.Fatalf("integratorFee %+v", f)
 	}
 }
+
+func TestAQuoteSendsTheSigningWalletUSDAndXmmAndTypesFeeSkippedAndASwapSendsItsFeePayer(t *testing.T) {
+	const sol, usdc, wallet = "So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "11111111111111111111111111111111"
+	quote := ok(`{"srcAmountIn":"100000000","destAmountOut":"14250000","minAmountOut":"14178750","slippageBps":50,"swapMode":"ExactIn","inputMint":"` + sol +
+		`","outputMint":"` + usdc + `","routePlan":[],"quoteId":"q","feeSkipped":"waived","srcAmountUsd":14.25,"dstAmountUsd":null}`)
+	swap := ok(`{"transaction":"t","blockhash":"b","lastValidBlockHeight":1,"minAmountOut":"1","computeUnitLimit":1,"priorityFeeLamports":"0","rentLamports":null,"ataCreates":0,` +
+		`"feeSkipped":"no_sol","feePayer":"` + wallet + `","gaslessAdvanceLamports":"5","gaslessReimburseLamports":"6"}`)
+	p := plant(t, reply{body: quote}, reply{body: swap})
+	c, _ := testClient(t, p, nil)
+	q, err := c.Quote(context.Background(), QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn: "100000000", SlippageBps: 50, UserPubkey: wallet, USD: Ptr(true), Xmm: Ptr[uint64](0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := c.Swap(context.Background(), SwapParams{QuoteID: "q", UserPubkey: wallet, FeePayer: Ptr(wallet)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent []map[string]any
+	for _, r := range p.seen() {
+		var one struct{ Params map[string]any }
+		if err := json.Unmarshal(r.body, &one); err != nil {
+			t.Fatal(err)
+		}
+		sent = append(sent, one.Params)
+	}
+	want := []map[string]any{
+		{"src_mint": sol, "dst_mint": usdc, "amount_in": "100000000", "slippage_bps": float64(50), "user_pubkey": wallet, "usd": true, "xmm": float64(0)},
+		{"quote_id": "q", "user_pubkey": wallet, "fee_payer": wallet},
+	}
+	if !reflect.DeepEqual(sent, want) {
+		t.Fatalf("sent %v", sent)
+	}
+	if q.FeeSkipped != FeeSkippedWaived || q.SrcAmountUSD == nil || *q.SrcAmountUSD != 14.25 || q.DstAmountUSD != nil {
+		t.Fatalf("quote %+v", q)
+	}
+	if b.FeeSkipped != FeeSkippedNoSol || b.FeePayer != wallet || b.GaslessReimburseLamports != "6" {
+		t.Fatalf("swap %+v", b)
+	}
+}

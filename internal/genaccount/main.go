@@ -52,6 +52,7 @@ var mappings = []mapping{
 	{op: "get_v1_keys_load", client: "Client", group: "Usage", name: "Load"},
 	{op: "get_v1_usage_hourly", client: "Client", group: "Usage", name: "Hourly"},
 	{op: "get_v1_usage_latency", client: "Client", group: "Usage", name: "Latency"},
+	{op: "get_v1_usage_quote", client: "Client", group: "Usage", name: "Quote"},
 	{op: "get_v1_account", client: "Client", group: "Account", name: "Get"},
 	{op: "get_v1_balance", client: "Client", group: "Account", name: "Balance"},
 	{op: "get_v1_invoices", client: "Client", group: "Account", name: "Invoices"},
@@ -499,6 +500,8 @@ func (g *gen) structDecl(s *Schema, path, hint string) goType {
 			if !t.nilable && (!t.stringish || g.request) {
 				expr = "*" + expr
 			}
+		} else if g.request && t.isStruct {
+			expr = "*" + expr // a required struct a caller fills stays a pointer, as when it was optional; nil is sent as null
 		} else if g.request && strings.HasPrefix(expr, "[]") {
 			nilSlices = append(nilSlices, pascal(name)+"\x00"+expr)
 		}

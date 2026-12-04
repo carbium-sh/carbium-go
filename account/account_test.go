@@ -79,7 +79,7 @@ var tsRoutes = map[string][]string{
 		"PATCH /v1/keys/{id}/limits", "GET /v1/webhooks", "GET /v1/webhooks/{id}", "GET /v1/webhooks/{id}/deliveries",
 		"POST /v1/webhooks", "PATCH /v1/webhooks/{id}", "DELETE /v1/webhooks/{id}", "POST /v1/webhooks/{id}/rotate",
 		"POST /v1/webhooks/{id}/test", "GET /v1/usage", "GET /v1/keys/usage", "GET /v1/keys/load", "GET /v1/usage/hourly",
-		"GET /v1/usage/latency", "GET /v1/account", "GET /v1/balance", "GET /v1/invoices", "GET /v1/payments", "GET /v1/modules",
+		"GET /v1/usage/latency", "GET /v1/usage/quote", "GET /v1/account", "GET /v1/balance", "GET /v1/invoices", "GET /v1/payments", "GET /v1/modules",
 		"GET /v1/billing/crypto-intent/{id}", "POST /v1/modules/{module}", "GET /v1/api-key", "GET /v1/account/api-keys/{id}/activity"},
 	"Session": {"POST /v1/account/api-keys", "GET /v1/account/api-keys", "DELETE /v1/account/api-keys/{id}", "GET /v1/keys",
 		"POST /v1/keys/{id}/secret", "POST /v1/modules/{module}", "DELETE /v1/modules/{module}", "POST /v1/account/link-wallet",
@@ -195,8 +195,8 @@ func TestEveryCallMirrorsTheTypeScriptModuleAndSendsItsRoute(t *testing.T) {
 			}
 		}
 	}
-	if len(Routes()) != 49 {
-		t.Errorf("%d calls, want 32 + 10 + 7", len(Routes()))
+	if len(Routes()) != 50 {
+		t.Errorf("%d calls, want 33 + 10 + 7", len(Routes()))
 	}
 }
 
@@ -278,6 +278,22 @@ func TestWalletStepsSendTheirStep(t *testing.T) {
 	}
 	sent := s.seen()
 	if string(sent[0].body) != `{"step":"challenge","wallet":"W"}` || !strings.HasPrefix(string(sent[1].body), `{"step":"verify","wallet":"W","nonce_token":"n","signature":"sig"`) {
+		t.Fatalf("%s | %s", sent[0].body, sent[1].body)
+	}
+}
+
+func TestPinStartAlwaysSendsPowANilOneAsNull(t *testing.T) {
+	s := serve(t, answer{status: 200, body: `{"pin_token":"p"}`}, answer{status: 200, body: `{"pin_token":"p"}`})
+	opts := &Options{BaseURL: s.srv.URL}
+	terms := carbium.Ptr("v1")
+	if _, err := PinStart(context.Background(), SignupPinStartReq{Email: "a@example.com", Pow: &SignupPowInput{Challenge: "c", Nonce: 7}, TermsVersion: terms}, opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PinStart(context.Background(), SignupPinStartReq{Email: "a@example.com", TermsVersion: terms}, opts); err != nil {
+		t.Fatal(err)
+	}
+	sent := s.seen()
+	if string(sent[0].body) != `{"email":"a@example.com","pow":{"challenge":"c","nonce":7},"terms_version":"v1"}` || string(sent[1].body) != `{"email":"a@example.com","pow":null,"terms_version":"v1"}` {
 		t.Fatalf("%s | %s", sent[0].body, sent[1].body)
 	}
 }

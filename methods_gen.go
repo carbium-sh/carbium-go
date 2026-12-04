@@ -847,6 +847,14 @@ type QuotePlatformFee struct {
 	Mint   string `json:"mint"`
 }
 
+// FeeSkipped is one of: waived, no_sol. A value not listed here is kept as sent.
+type FeeSkipped string
+
+const (
+	FeeSkippedWaived FeeSkipped = "waived"
+	FeeSkippedNoSol  FeeSkipped = "no_sol"
+)
+
 // QuoteIntegratorFee is sent or received as the spec's Quote.integratorFee.
 type QuoteIntegratorFee struct {
 	Amount  string `json:"amount"`
@@ -868,6 +876,10 @@ type Quote struct {
 	RoutePlan         []RouteLeg          `json:"routePlan"`
 	QuoteID           string              `json:"quoteId"`
 	PlatformFee       *QuotePlatformFee   `json:"platformFee,omitempty"`
+	FeeSkipped        FeeSkipped          `json:"feeSkipped,omitempty"`
+	SrcAmountUSD      *float64            `json:"srcAmountUsd,omitempty"`
+	DstAmountUSD      *float64            `json:"dstAmountUsd,omitempty"`
+	USDUnavailable    *bool               `json:"usdUnavailable,omitempty"`
 	IntegratorFee     *QuoteIntegratorFee `json:"integratorFee,omitempty"`
 	TxVersion         *uint64             `json:"txVersion,omitempty"`
 	SwapTag           *uint64             `json:"swapTag,omitempty"`
@@ -904,6 +916,9 @@ type QuoteParams struct {
 	MaxAccounts          *uint64  `json:"maxAccounts,omitempty"`
 	IntegratorFeeBps     Decimal  `json:"integrator_fee_bps,omitempty"`
 	IntegratorFeeAccount string   `json:"integrator_fee_account,omitempty"`
+	UserPubkey           string   `json:"user_pubkey,omitempty"`
+	USD                  *bool    `json:"usd,omitempty"`
+	Xmm                  *uint64  `json:"xmm,omitempty"`
 }
 
 // SearchAssetsParams is sent or received as the spec's SearchAssetsParams.
@@ -995,13 +1010,20 @@ type SimulateTransactionConfig struct {
 
 // SimulateTransactionResult is sent or received as the spec's SimulateTransactionResult.
 type SimulateTransactionResult struct {
-	Err                  TransactionError    `json:"err"`
-	Logs                 []string            `json:"logs"`
-	Accounts             []*AccountInfo      `json:"accounts,omitempty"`
-	UnitsConsumed        *uint64             `json:"unitsConsumed,omitempty"`
-	ReturnData           *ReturnData         `json:"returnData,omitempty"`
-	InnerInstructions    []InnerInstructions `json:"innerInstructions,omitempty"`
-	ReplacementBlockhash *LatestBlockhash    `json:"replacementBlockhash,omitempty"`
+	Err                    TransactionError    `json:"err"`
+	Logs                   []string            `json:"logs"`
+	Accounts               []*AccountInfo      `json:"accounts,omitempty"`
+	UnitsConsumed          *uint64             `json:"unitsConsumed,omitempty"`
+	ReturnData             *ReturnData         `json:"returnData,omitempty"`
+	InnerInstructions      []InnerInstructions `json:"innerInstructions,omitempty"`
+	ReplacementBlockhash   *LatestBlockhash    `json:"replacementBlockhash,omitempty"`
+	Fee                    *uint64             `json:"fee,omitempty"`
+	PreBalances            []uint64            `json:"preBalances,omitempty"`
+	PostBalances           []uint64            `json:"postBalances,omitempty"`
+	PreTokenBalances       []TokenBalance      `json:"preTokenBalances,omitempty"`
+	PostTokenBalances      []TokenBalance      `json:"postTokenBalances,omitempty"`
+	LoadedAddresses        *LoadedAddresses    `json:"loadedAddresses,omitempty"`
+	LoadedAccountsDataSize *uint64             `json:"loadedAccountsDataSize,omitempty"`
 }
 
 // SlotRange is sent or received as the spec's SlotRange.
@@ -1033,17 +1055,21 @@ type SwapRouteRerouted struct {
 // Swap is sent or received as the spec's Swap.
 // The service may add keys; ones not listed here are dropped.
 type Swap struct {
-	Transaction          string             `json:"transaction"`
-	Blockhash            string             `json:"blockhash"`
-	LastValidBlockHeight uint64             `json:"lastValidBlockHeight"`
-	MinAmountOut         string             `json:"minAmountOut"`
-	ComputeUnitLimit     uint64             `json:"computeUnitLimit"`
-	PriorityFeeLamports  string             `json:"priorityFeeLamports"`
-	RentLamports         *string            `json:"rentLamports"`
-	AtaCreates           uint64             `json:"ataCreates"`
-	TxVersion            *uint64            `json:"txVersion,omitempty"`
-	SwapTag              *uint64            `json:"swapTag,omitempty"`
-	RouteRerouted        *SwapRouteRerouted `json:"routeRerouted,omitempty"`
+	Transaction              string             `json:"transaction"`
+	Blockhash                string             `json:"blockhash"`
+	LastValidBlockHeight     uint64             `json:"lastValidBlockHeight"`
+	MinAmountOut             string             `json:"minAmountOut"`
+	ComputeUnitLimit         uint64             `json:"computeUnitLimit"`
+	PriorityFeeLamports      string             `json:"priorityFeeLamports"`
+	RentLamports             *string            `json:"rentLamports"`
+	AtaCreates               uint64             `json:"ataCreates"`
+	TxVersion                *uint64            `json:"txVersion,omitempty"`
+	SwapTag                  *uint64            `json:"swapTag,omitempty"`
+	FeeSkipped               FeeSkipped         `json:"feeSkipped,omitempty"`
+	RouteRerouted            *SwapRouteRerouted `json:"routeRerouted,omitempty"`
+	FeePayer                 string             `json:"feePayer,omitempty"`
+	GaslessAdvanceLamports   string             `json:"gaslessAdvanceLamports,omitempty"`
+	GaslessReimburseLamports string             `json:"gaslessReimburseLamports,omitempty"`
 }
 
 // SwapParams is sent or received as the spec's SwapParams.
@@ -1051,6 +1077,7 @@ type SwapParams struct {
 	QuoteID                       string  `json:"quote_id"`
 	UserPubkey                    string  `json:"user_pubkey"`
 	ComputeUnitPriceMicroLamports *uint64 `json:"compute_unit_price_micro_lamports,omitempty"`
+	FeePayer                      *string `json:"fee_payer,omitempty"`
 }
 
 // TokenAccountsFilter is sent or received as the spec's TokenAccountsFilter. One of these shapes: {mint} or {programId}.

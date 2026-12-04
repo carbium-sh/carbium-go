@@ -49,6 +49,8 @@ var typeNames = map[string]string{
 	"SimulateTransactionResult.replacementBlockhash": "LatestBlockhash",
 	"TransactionMeta.returnData":                     "ReturnData",
 	"SimulateTransactionResult.returnData":           "ReturnData",
+	"Quote.feeSkipped":                               "FeeSkipped",
+	"Swap.feeSkipped":                                "FeeSkipped",
 }
 
 // paramSchemas name the component a by-name method's params already have, when it is not <Method>Params.
@@ -154,6 +156,7 @@ var numbers = map[string]string{
 	"QuoteParams.slippage_bps":                                    "uint64",
 	"QuoteParams.swapTag":                                         "uint64",
 	"QuoteParams.txVersion":                                       "uint64",
+	"QuoteParams.xmm":                                             "uint64",
 	"Record_Base58_number_array{}[]":                              "uint64",
 	"Record_Base58_number_number{}[0]":                            "uint64",
 	"Record_Base58_number_number{}[1]":                            "uint64",
@@ -170,6 +173,10 @@ var numbers = map[string]string{
 	"SignaturesForAddressConfig.limit":                            "uint64",
 	"SignaturesForAddressConfig.minContextSlot":                   "uint64",
 	"SimulateTransactionConfig.minContextSlot":                    "uint64",
+	"SimulateTransactionResult.fee":                               "uint64",
+	"SimulateTransactionResult.loadedAccountsDataSize":            "uint64",
+	"SimulateTransactionResult.postBalances[]":                    "uint64",
+	"SimulateTransactionResult.preBalances[]":                     "uint64",
 	"SimulateTransactionResult.unitsConsumed":                     "uint64",
 	"SlotRange.eq":                                                "uint64",
 	"SlotRange.gt":                                                "uint64",
@@ -275,6 +282,8 @@ var numbers = map[string]string{
 	"Prices.rows[][1]":                                "float64",
 	"Prices.rows[][2]":                                "float64",
 	"Prices.solUsd":                                   "float64",
+	"Quote.dstAmountUsd":                              "float64",
+	"Quote.srcAmountUsd":                              "float64",
 	"PriorityFeeEstimate.priorityFeeEstimate":         "float64",
 	"PriorityFeeEstimate.priorityFeeLevels.high":      "float64",
 	"PriorityFeeEstimate.priorityFeeLevels.low":       "float64",

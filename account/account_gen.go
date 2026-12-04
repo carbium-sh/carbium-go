@@ -44,6 +44,7 @@ var routes = []Route{
 	{Client: "Client", Group: "Usage", Name: "Load", Verb: "GET", Path: "/v1/keys/load", Scope: "usage:read"},
 	{Client: "Client", Group: "Usage", Name: "Hourly", Verb: "GET", Path: "/v1/usage/hourly", Scope: "usage:read"},
 	{Client: "Client", Group: "Usage", Name: "Latency", Verb: "GET", Path: "/v1/usage/latency", Scope: "usage:read"},
+	{Client: "Client", Group: "Usage", Name: "Quote", Verb: "GET", Path: "/v1/usage/quote", Scope: "usage:read"},
 	{Client: "Client", Group: "Account", Name: "Get", Verb: "GET", Path: "/v1/account", Scope: "account:read"},
 	{Client: "Client", Group: "Account", Name: "Balance", Verb: "GET", Path: "/v1/balance", Scope: "account:read"},
 	{Client: "Client", Group: "Account", Name: "Invoices", Verb: "GET", Path: "/v1/invoices", Scope: "account:read"},
@@ -407,6 +408,39 @@ type UsageLatencyRow struct {
 	P99Ms       *float64 `json:"p99_ms"`
 }
 
+// UsageQuoteQuery holds the optional query of GET /v1/usage/quote.
+type UsageQuoteQuery struct {
+	From  string
+	To    string
+	KeyID *int64
+}
+
+// UsageQuoteUsage is the description's usage.QuoteUsage.
+type UsageQuoteUsage struct {
+	HoursSpan  int64            `json:"hours_span"`
+	HoursKnown int64            `json:"hours_known"`
+	Unknown    []UsageQuoteGap  `json:"unknown"`
+	Lines      []UsageQuoteLine `json:"lines"`
+}
+
+// UsageQuoteGap is the description's usage.QuoteGap.
+type UsageQuoteGap struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// UsageQuoteLine is the description's usage.QuoteLine.
+type UsageQuoteLine struct {
+	Method         string   `json:"method"`
+	Upstream       string   `json:"upstream"`
+	Calls          int64    `json:"calls"`
+	Failed         int64    `json:"failed"`
+	Refused        *int64   `json:"refused"`
+	CreditsCharged int64    `json:"credits_charged"`
+	P50Ms          *float64 `json:"p50_ms"`
+	P99Ms          *float64 `json:"p99_ms"`
+}
+
 // SignupAccountFull is the description's signup.AccountFull.
 type SignupAccountFull struct {
 	AccountID int64               `json:"account_id"`
@@ -672,7 +706,7 @@ type SignupChallengeResp struct {
 // SignupPinStartReq is the description's signup.PinStartReq.
 type SignupPinStartReq struct {
 	Email        string          `json:"email"`
-	Pow          *SignupPowInput `json:"pow,omitempty"`
+	Pow          *SignupPowInput `json:"pow"`
 	TermsVersion *string         `json:"terms_version,omitempty"`
 }
 
@@ -958,6 +992,28 @@ func (g *Usage) Latency(ctx context.Context, q UsageLatencyQuery) ([]UsageLatenc
 		}
 	}
 	return send[[]UsageLatencyRow](ctx, d, "usage.Latency", http.MethodGet, "/v1/usage/latency", v, nil, 0)
+}
+
+// Quote calls GET /v1/usage/quote (usage:read).
+func (g *Usage) Quote(ctx context.Context, q UsageQuoteQuery) (*UsageQuoteUsage, error) {
+	d := g.c.d
+	v := url.Values{}
+	{
+		if q.From != "" {
+			v.Set("from", q.From)
+		}
+		if q.To != "" {
+			v.Set("to", q.To)
+		}
+		if q.KeyID != nil {
+			v.Set("key_id", strconv.FormatInt(*q.KeyID, 10))
+		}
+	}
+	out, err := send[UsageQuoteUsage](ctx, d, "usage.Quote", http.MethodGet, "/v1/usage/quote", v, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // Get calls GET /v1/account (account:read).

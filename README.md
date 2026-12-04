@@ -123,6 +123,11 @@ The fee is taken in the token `IntegratorFee.Mint` names. A token fee goes to th
 which must already exist; a fee that cannot be paid is skipped and the swap still lands. A quote with no route under
 `MaxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same answer.
 
+Name the wallet that will sign in `UserPubkey`: a wallet on Carbium's fee list is quoted with no router fee
+(`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `Xmm: carbium.Ptr[uint64](0)`
+keeps the xMM venue out of the route, and `USD: carbium.Ptr(true)` adds `SrcAmountUSD` and `DstAmountUSD`, or
+`USDUnavailable`.
+
 `GET /cq1/quote` is the old quote path, kept for callers already on it (`Cq1Quote`, deprecated); new code uses
 `Quote`.
 
@@ -244,7 +249,7 @@ secret := created.Secret.Reveal() // shown once: store it
 
 Groups: `Keys` (List, Create, Rotate, Revoke, Delete, Rename, SetScope, SetCaps, SetAllowlist, SetLimits),
 `Webhooks` (List, Get, Deliveries, Create, Update, Delete, RotateSecret, Test), `Usage` (Daily, PerKey, Load, Hourly,
-Latency), `Account` (Get, Balance, Invoices, Payments, Modules, CryptoIntent), `Modules.EnableFree`, `Self`,
+Latency, Quote), `Account` (Get, Balance, Invoices, Payments, Modules, CryptoIntent), `Modules.EnableFree`, `Self`,
 `Activity`. A key or secret the service shows once comes back as `carbium.Secret`, which prints as a placeholder;
 `Reveal` returns it. `account.Session` and the sign-in functions cover the dashboard session calls. Payments, plan
 changes and closing the account stay on the dashboard.
