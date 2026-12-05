@@ -157,7 +157,10 @@ unknown methods and every answer marked `retryable: false` are never retried. `O
 retries off; `MaxAttempts` lowers the attempt count. Each attempt times out after 100 s by default.
 
 Keys never appear in error messages, data, URLs or formatted output: `%v`, `%+v` and `%#v` of a client or an error
-show a placeholder. A key in an endpoint URL is refused.
+show a placeholder. A key in an endpoint URL is refused. An http:// or ws:// endpoint is refused unless its host is
+loopback (localhost, 127.0.0.0/8 or [::1]), so a plain-http endpoint on a LAN host no longer works: use https or wss.
+The check reads the URL only. Where a request then goes is up to a proxy in your environment and the Transport of an
+`HTTPClient` you pass in; Go's default transport never sends a loopback request through a proxy.
 
 ## WebSocket subscriptions
 

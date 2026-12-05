@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"sort"
@@ -15,7 +16,7 @@ import (
 )
 
 // Version is this module's version, sent in the solana-client header.
-const Version = "0.1.3"
+const Version = "0.1.4"
 
 // DefaultEndpoint is where the client sends calls unless Options.Endpoint says otherwise.
 const DefaultEndpoint = "https://services.carbium.sh"
@@ -106,7 +107,20 @@ func CheckEndpoint(endpoint string, schemes ...string) error {
 	if u.User != nil {
 		return NewError(ErrorInit{Kind: KindRequest, Message: "the endpoint must not carry a user or password"})
 	}
+	if (u.Scheme == "http" || u.Scheme == "ws") && !loopback(u.Hostname()) {
+		return NewError(ErrorInit{Kind: KindRequest, Message: "use https or wss for the endpoint: http and ws are only for a loopback host (localhost, 127.0.0.0/8 or [::1]), such as a local stand-in"})
+	}
 	return nil
+}
+
+// loopback reports whether h, a URL's host without brackets or port, is provably this machine: localhost, an IPv4
+// literal in 127.0.0.0/8 or the IPv6 literal ::1. No name is looked up, and an IPv4-mapped or zoned address is refused.
+func loopback(h string) bool {
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(h)
+	return err == nil && a.Zone() == "" && (a.Is4() && a.As4()[0] == 127 || a == netip.IPv6Loopback())
 }
 
 func contains(list []string, s string) bool {
