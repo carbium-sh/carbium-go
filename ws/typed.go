@@ -6,7 +6,7 @@ import (
 	carbium "github.com/carbium-sh/carbium-go"
 )
 
-// The eight served subscriptions, each with its params and the notification it delivers.
+// The nine served subscriptions, each with its params and the notification it delivers.
 
 // AccountConfig tunes AccountSubscribe. Encoding is one of carbium's encodings or "binary".
 type AccountConfig struct {
@@ -147,6 +147,20 @@ func (s *Socket) RootSubscribe(fn func(uint64)) (*Subscription, error) {
 // SlotsUpdatesSubscribe follows each slot's progress.
 func (s *Socket) SlotsUpdatesSubscribe(fn func(SlotsUpdate)) (*Subscription, error) {
 	return s.Subscribe("slotsUpdatesSubscribe", nil, typed(s, "slotsUpdatesSubscribe", fn))
+}
+
+// PriceSubscribe follows the prices table as it changes, for the 1 to 1,000 mints named or, with mints nil, all of it (an
+// empty non-nil list is sent as it is and refused, -32602): first the table with its header (Snapshot true), then the
+// changed rows only; a row with PriceUSD, TVLUSD and QuoteMint nil left the table. About once a minute a notification
+// carries the header again, and after a reconnect the stream starts again with a snapshot that replaces your table. It
+// needs the quote module, a quote plan with price streams and a key with the QUOTE scope (-32001 otherwise); Quote stays
+// the price to trade on.
+func (s *Socket) PriceSubscribe(mints []string, fn func(carbium.PriceNotification)) (*Subscription, error) {
+	var params []any
+	if mints != nil {
+		params = []any{map[string][]string{"mints": mints}}
+	}
+	return s.Subscribe("priceSubscribe", params, typed(s, "priceSubscribe", fn))
 }
 
 // BlockSubscribe follows blocks. config may be nil; MaxSupportedTransactionVersion is sent as 1 unless set.

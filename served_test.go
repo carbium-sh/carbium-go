@@ -6,7 +6,6 @@ import (
 	"os"
 	"reflect"
 	"sort"
-	"strings"
 	"testing"
 )
 
@@ -61,12 +60,8 @@ func TestEveryServedMethodHasATypedCallAndNothingElseDoes(t *testing.T) {
 		exported = append(exported, cv.Type().Method(i).Name)
 	}
 	sort.Strings(exported)
-	isREST := map[string]bool{}
-	for _, goName := range restRoutes {
-		isREST[goName] = true
-	}
 	for _, name := range exported {
-		if !handWritten[name] && byGoName[name] == "" && !isREST[name] {
+		if !handWritten[name] && byGoName[name] == "" {
 			t.Errorf("method %s is neither a served method nor a known helper", name)
 		}
 	}
@@ -102,49 +97,9 @@ func TestEveryServedMethodHasATypedCallAndNothingElseDoes(t *testing.T) {
 		t.Errorf("%d typed methods, %d served", len(methodTable), len(served.RPC))
 	}
 
-	// The REST routes on the same endpoint: the table against served.json both ways, then each call's own verb and
-	// path read back.
-	restServed := map[string]bool{}
-	for _, route := range served.REST {
-		restServed[route] = true
-		if restRoutes[route] == "" {
-			t.Errorf("served but has no typed call: %s", route)
-		}
-	}
-	for route, goName := range restRoutes {
-		if !restServed[route] {
-			t.Errorf("has a typed call but is not served: %s", route)
-			continue
-		}
-		m := cv.MethodByName(goName)
-		if !m.IsValid() {
-			t.Errorf("%s: the table names %s, which *Client lacks", route, goName)
-			continue
-		}
-		args := []reflect.Value{ctx}
-		for i := 1; i < m.Type().NumIn(); i++ {
-			v := reflect.New(m.Type().In(i)).Elem()
-			for f := 0; f < v.NumField(); f++ {
-				if v.Field(f).Kind() == reflect.String {
-					v.Field(f).SetString("x") // required strings: a placeholder
-				}
-			}
-			args = append(args, v)
-		}
-		before := len(p.seen())
-		out := m.Call(args)
-		if err, _ := out[len(out)-1].Interface().(error); err != nil {
-			t.Errorf("%s: %v", goName, err)
-			continue
-		}
-		got := p.seen()[before:]
-		if len(got) != 1 {
-			t.Errorf("%s made %d requests, want 1", goName, len(got))
-			continue
-		}
-		if sent := got[0].verb + " " + strings.SplitN(got[0].path, "?", 2)[0]; sent != route {
-			t.Errorf("%s: its call %s sends %s", route, goName, sent)
-		}
+	// The services serve no REST route beside JSON-RPC, and the client offers none.
+	if len(served.REST) != 0 {
+		t.Errorf("served.json lists REST routes %v; the client offers none", served.REST)
 	}
 }
 

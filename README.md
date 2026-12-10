@@ -128,8 +128,10 @@ Name the wallet that will sign in `UserPubkey`: a wallet on Carbium's fee list i
 keeps the xMM venue out of the route, and `USD: carbium.Ptr(true)` adds `SrcAmountUSD` and `DstAmountUSD`, or
 `USDUnavailable`.
 
-`GET /cq1/quote` is the old quote path, kept for callers already on it (`Cq1Quote`, deprecated); new code uses
-`Quote`.
+Quote with `Quote`. The old REST path `GET /cq1/quote` is no longer offered, and with it went `Client.Cq1Quote`, the
+`Cq1QuoteParams`, `Cq1Quote`, `Cq1RouteLeg` and `Cq1SwapInfo` types and `RESTRoutes`; to move off it, see
+"Moving off `GET /cq1/quote`" in https://carbium.sh/skill.md. `account.SignupPinStartReq.TermsVersion` is now a
+`string`, as carbium.sh lists `terms_version` as required for `account.PinStart`.
 
 ## Errors and retries
 
@@ -174,8 +176,12 @@ id, err := sub.Ready(ctx)
 err = sub.Unsubscribe(ctx)
 ```
 
-All eight served subscriptions have a method (`AccountSubscribe`, `ProgramSubscribe`, `LogsSubscribe`,
-`SignatureSubscribe`, `SlotSubscribe`, `RootSubscribe`, `SlotsUpdatesSubscribe`, `BlockSubscribe`). The socket
+All nine served subscriptions have a method (`AccountSubscribe`, `ProgramSubscribe`, `LogsSubscribe`,
+`SignatureSubscribe`, `SlotSubscribe`, `RootSubscribe`, `SlotsUpdatesSubscribe`, `BlockSubscribe`, `PriceSubscribe`).
+`PriceSubscribe` pushes the prices table as it changes (it needs the quote module, a quote plan with price streams and a
+key with the QUOTE scope, -32001 otherwise): first the table, or the 1 to 1,000 mints you name (nil for all of it), with
+its header, then the changed rows only; about once a minute a notification carries the header again, and after a
+reconnect the stream starts again with a snapshot that replaces your table. The socket
 follows the server's close codes: it reconnects and binds every live subscription again after 1013, 1012, 1001 and
 network drops, reconnects once after 1008 `credits_exhausted`, and stops with `OnFatal` on a key refusal. Nothing is
 replayed by the server after a disconnect: `OnReseed` runs after every reconnect so you read again what you may have

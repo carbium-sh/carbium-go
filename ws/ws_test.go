@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,11 +41,58 @@ type fake struct {
 	nextSub uint64
 	refuse  int // answer the handshake with this status
 	script  []func(c *websocket.Conn, f *fake)
+	tcp     []*corkConn // each connection's socket, in order
+}
+
+// corkConn holds what is written while corked and sends it in one write on uncork, as a corked TCP socket does: frames
+// written in between reach the client in one network read.
+type corkConn struct {
+	net.Conn
+	mu     sync.Mutex
+	corked bool
+	held   []byte
+}
+
+func (c *corkConn) Write(b []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.corked {
+		c.held = append(c.held, b...)
+		return len(b), nil
+	}
+	return c.Conn.Write(b)
+}
+
+func (c *corkConn) cork() { c.mu.Lock(); c.corked = true; c.mu.Unlock() }
+
+func (c *corkConn) uncork() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.corked = false
+	_, _ = c.Conn.Write(c.held)
+	c.held = nil
+}
+
+type corkListener struct {
+	net.Listener
+	f *fake
+}
+
+func (l corkListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	cc := &corkConn{Conn: c}
+	l.f.mu.Lock()
+	l.f.tcp = append(l.f.tcp, cc)
+	l.f.mu.Unlock()
+	return cc, nil
 }
 
 func newFake(t *testing.T, script ...func(c *websocket.Conn, f *fake)) *fake {
 	f := &fake{script: script, nextSub: 41}
-	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.conns++
 		n := f.conns
@@ -70,6 +118,8 @@ func newFake(t *testing.T, script ...func(c *websocket.Conn, f *fake)) *fake {
 		}
 		step(c, f)
 	}))
+	f.srv.Listener = corkListener{f.srv.Listener, f}
+	f.srv.Start()
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -429,7 +479,7 @@ func TestAKeyInTheURLOrAnAccountKeyIsRefusedBeforeAnyConnection(t *testing.T) {
 }
 
 // Every served subscription has a typed method, and each typed method sends its own name.
-func TestTheEightTypedSubscriptionsSendTheServedNames(t *testing.T) {
+func TestTheNineTypedSubscriptionsSendTheServedNames(t *testing.T) {
 	b, err := os.ReadFile("../spec/served.json")
 	if err != nil {
 		t.Fatal(err)
@@ -457,6 +507,7 @@ func TestTheEightTypedSubscriptionsSendTheServedNames(t *testing.T) {
 		func() (*Subscription, error) {
 			return s.BlockSubscribe(BlockAll, nil, func(carbium.WithContext[carbium.BlockNotification]) {})
 		},
+		func() (*Subscription, error) { return s.PriceSubscribe(nil, func(carbium.PriceNotification) {}) },
 	}
 	for _, sub := range subs {
 		x, err := sub()
@@ -668,5 +719,70 @@ func TestTheLastUnsubscribeDuringAReconnectGoesIdle(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n := f.connections(); n != 1 {
 		t.Fatalf("%d connections: an empty socket must not reconnect", n)
+	}
+}
+
+// priceSubscribe: the snapshot written with its ack in one network write reaches the callback typed, then the changed
+// rows; the mints go as one object, none for the whole table.
+func TestPriceSubscribeGetsTheSnapshotWrittenWithItsAckTypedThenTheChangedRows(t *testing.T) {
+	const sol, usdc = "So11111111111111111111111111111111111111112", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+	snapshot := `{"snapshot":true,"solUsd":132.5,"builtUnix":1796900000,"priced":2,"stale":0,"noroute":0,"total":2,"rows":[["` + sol + `",132.5,4100,"` + usdc + `"],["` + usdc + `",null,900,"` + sol + `"]]}`
+	f := newFake(t, func(c *websocket.Conn, f *fake) {
+		f.serve(c, func(c *websocket.Conn, req wsRequest) int {
+			if req.Method != "priceSubscribe" {
+				return doAck
+			}
+			f.mu.Lock()
+			id, tcp := f.nextSub, f.tcp[0]
+			f.mu.Unlock()
+			tcp.cork()
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": id})
+			_ = c.Write(context.Background(), websocket.MessageText, b)
+			notify(c, "priceNotification", id, snapshot)
+			tcp.uncork()
+			notify(c, "priceNotification", id, `{"snapshot":false,"rows":[["`+sol+`",null,null,null]]}`)
+			return doNothing
+		})
+	})
+	s, _ := socket(t, f, nil)
+	got := make(chan carbium.PriceNotification, 4)
+	sub, err := s.PriceSubscribe([]string{sol, usdc}, func(n carbium.PriceNotification) { got <- n })
+	id := ready(t, sub, err)
+	first := wait(t, got, "the snapshot sent with the ack")
+	if !first.Snapshot || first.SolUSD == nil || *first.SolUSD != 132.5 || len(first.Rows) != 2 || *first.Rows[0].QuoteMint != usdc || first.Rows[1].PriceUSD != nil {
+		t.Fatalf("snapshot %+v", first)
+	}
+	left := wait(t, got, "the changed rows")
+	if left.Snapshot || left.SolUSD != nil || len(left.Rows) != 1 || left.Rows[0].Mint != sol || left.Rows[0].PriceUSD != nil || left.Rows[0].TVLUSD != nil || left.Rows[0].QuoteMint != nil {
+		t.Fatalf("changed rows %+v", left)
+	}
+	all, err := s.PriceSubscribe(nil, func(carbium.PriceNotification) {})
+	ready(t, all, err)
+	if err := sub.Unsubscribe(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "priceUnsubscribe", func() bool { return len(f.requests()) == 3 })
+	var sent []string
+	for _, r := range f.requests() {
+		sent = append(sent, r.Method+" "+string(r.Params))
+	}
+	if want := []string{`priceSubscribe [{"mints":["` + sol + `","` + usdc + `"]}]`, "priceSubscribe ", "priceUnsubscribe [" + itoa(id) + "]"}; !reflect.DeepEqual(sent, want) {
+		t.Fatalf("sent %q, want %q", sent, want)
+	}
+}
+
+func TestPriceSubscribeSendsAnEmptyMintsListAsItIsNotAsTheWholeTable(t *testing.T) {
+	f := newFake(t)
+	s, _ := socket(t, f, nil)
+	empty, err := s.PriceSubscribe([]string{}, func(carbium.PriceNotification) {})
+	ready(t, empty, err)
+	all, err := s.PriceSubscribe(nil, func(carbium.PriceNotification) {})
+	ready(t, all, err)
+	var sent []string
+	for _, r := range f.requests() {
+		sent = append(sent, r.Method+" "+string(r.Params))
+	}
+	if want := []string{`priceSubscribe [{"mints":[]}]`, "priceSubscribe "}; !reflect.DeepEqual(sent, want) {
+		t.Fatalf("sent %q, want %q", sent, want)
 	}
 }

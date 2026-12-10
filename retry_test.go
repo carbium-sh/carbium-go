@@ -315,7 +315,6 @@ func TestAZeroValueClientRefusesEveryCall(t *testing.T) {
 		func() error { _, err := c.GetSlot(context.Background(), nil); return err },
 		func() error { return c.Call(context.Background(), "getSlot", nil, nil) },
 		func() error { _, err := c.Batch(context.Background(), []BatchCall{{Method: "getSlot"}}); return err },
-		func() error { _, err := c.Cq1Quote(context.Background(), cq1Params); return err },
 		func() error { _, err := nilClient.GetSlot(context.Background(), nil); return err },
 	} {
 		if e := asError(t, call()); e.Kind != KindRequest || !strings.Contains(e.Message, "NewClient") {
@@ -579,11 +578,7 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 	if e := asError(t, err); e.HTTPStatus != 302 || e.Kind != KindUpstream || !strings.Contains(e.Message, "redirect") {
 		t.Fatalf("%+v", e)
 	}
-	_, err = c.Cq1Quote(context.Background(), cq1Params)
-	if e := asError(t, err); e.HTTPStatus != 302 {
-		t.Fatalf("%+v", e)
-	}
-	if len(other.seen()) != 0 || len(p.seen()) != 2 || len(w.list()) != 0 {
+	if len(other.seen()) != 0 || len(p.seen()) != 1 || len(w.list()) != 0 {
 		t.Fatalf("the other host saw %d requests; %d sent, waits %v", len(other.seen()), len(p.seen()), w.list())
 	}
 }
@@ -608,6 +603,32 @@ func TestHintsNeverHangOrOverflow(t *testing.T) {
 }
 
 var capQuote = QuoteParams{SrcMint: "So11111111111111111111111111111111111111112", DstMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", AmountIn: "1", SlippageBps: 50, SwapTag: Ptr[uint64](1)}
+
+func TestAPlainText400IsARequestErrorWithItsTextAndAnEchoedKeyCut(t *testing.T) {
+	text := "Failed to parse the request body near " + testKey + "Leaked"
+	p := plant(t, reply{status: 400, body: text, header: map[string]string{"Content-Type": "text/plain; charset=utf-8"}})
+	c, w := testClient(t, p, nil)
+	_, err := c.GetSlot(context.Background(), nil)
+	e := asError(t, err)
+	if e.Kind != KindRequest || e.HTTPStatus != 400 || len(p.seen()) != 1 || len(w.list()) != 0 {
+		t.Fatalf("%d requests, %+v", len(p.seen()), e)
+	}
+	if !strings.HasPrefix(e.Message, "Failed to parse the request body near") || strings.Contains(e.Message, testKey) || !strings.Contains(e.Message, "c_serv_…") {
+		t.Fatalf("message %q", e.Message)
+	}
+}
+
+func TestAQuoteWithNoRouteIsARouteErrorSentOnceWithItsWhyAsServed(t *testing.T) {
+	p := plant(t, reply{body: rpcErr(-32051, "no route", "no_route", map[string]any{"why": "curve_room_exceeded"})})
+	c, w := testClient(t, p, nil)
+	_, err := c.Quote(context.Background(), QuoteParams{SrcMint: "So11111111111111111111111111111111111111112", DstMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", AmountIn: "1", SlippageBps: 50})
+	e := asError(t, err)
+	var data struct{ Why string }
+	_ = json.Unmarshal(e.Data, &data)
+	if e.Kind != KindRoute || e.Code != -32051 || e.Retryable || data.Why != "curve_room_exceeded" || len(p.seen()) != 1 || len(w.list()) != 0 {
+		t.Fatalf("%d requests, waits %v, %+v", len(p.seen()), w.list(), e)
+	}
+}
 
 func TestAQuoteWithNoRouteUnderTheAccountCapIsARouteErrorSentOnce(t *testing.T) {
 	p := plant(t, reply{body: rpcErr(-32055, "no route fits the account cap", "", map[string]any{"why": "accounts_over_cap"})})

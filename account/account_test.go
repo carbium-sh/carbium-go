@@ -285,7 +285,7 @@ func TestWalletStepsSendTheirStep(t *testing.T) {
 func TestPinStartAlwaysSendsPowANilOneAsNull(t *testing.T) {
 	s := serve(t, answer{status: 200, body: `{"pin_token":"p"}`}, answer{status: 200, body: `{"pin_token":"p"}`})
 	opts := &Options{BaseURL: s.srv.URL}
-	terms := carbium.Ptr("v1")
+	terms := "v1"
 	if _, err := PinStart(context.Background(), SignupPinStartReq{Email: "a@example.com", Pow: &SignupPowInput{Challenge: "c", Nonce: 7}, TermsVersion: terms}, opts); err != nil {
 		t.Fatal(err)
 	}
@@ -373,5 +373,22 @@ func TestRequestsSendEmptyStringsAndEmptyLists(t *testing.T) {
 		if string(sent[i].body) != want {
 			t.Errorf("request %d sent %s, want %s", i, sent[i].body, want)
 		}
+	}
+}
+
+// GET /v1/balance answers runway_secs: seconds, or null with no use in 24 hours.
+func TestTheBalanceAnswersRunwaySecsInSecondsOrNil(t *testing.T) {
+	s := serve(t,
+		answer{status: 200, body: `{"granted":1000000,"used":2500,"remaining":997500,"runway_secs":34473600}`},
+		answer{status: 200, body: `{"granted":0,"used":0,"remaining":0,"runway_secs":null}`},
+	)
+	c, err := New(acctKey, &Options{BaseURL: s.srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	some, err1 := c.Account.Balance(context.Background())
+	none, err2 := c.Account.Balance(context.Background())
+	if err1 != nil || err2 != nil || some.RunwaySecs == nil || *some.RunwaySecs != 34473600 || none.RunwaySecs != nil {
+		t.Fatalf("%+v %+v %v %v", some, none, err1, err2)
 	}
 }

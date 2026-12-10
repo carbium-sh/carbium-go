@@ -480,6 +480,7 @@ type SignupPaymentView struct {
 	Reference      string  `json:"reference"`
 	Payer          *string `json:"payer"`
 	Months         *int64  `json:"months"`
+	Credits        *bool   `json:"credits,omitempty"`
 	Mint           *string `json:"mint"`
 	PaidAt         string  `json:"paid_at"`
 	Document       bool    `json:"document"`
@@ -487,9 +488,10 @@ type SignupPaymentView struct {
 
 // BalanceBalanceView is the description's balance.BalanceView.
 type BalanceBalanceView struct {
-	Granted   int64 `json:"granted"`
-	Used      int64 `json:"used"`
-	Remaining int64 `json:"remaining"`
+	Granted    int64  `json:"granted"`
+	Used       int64  `json:"used"`
+	Remaining  int64  `json:"remaining"`
+	RunwaySecs *int64 `json:"runway_secs"`
 }
 
 // BalanceInvoiceView is the description's balance.InvoiceView.
@@ -546,6 +548,8 @@ type CryptoIntentResp struct {
 	Tier         string              `json:"tier,omitempty"`
 	Module       string              `json:"module,omitempty"`
 	Plan         string              `json:"plan,omitempty"`
+	Credits      string              `json:"credits,omitempty"`
+	Blocks       *int64              `json:"blocks,omitempty"`
 	Months       int64               `json:"months"`
 	AmountMinor  int64               `json:"amount_minor"`
 	Currency     string              `json:"currency"`
@@ -681,8 +685,9 @@ type SignupTerms struct {
 
 // BillingPlansResp is the description's billing.PlansResp.
 type BillingPlansResp struct {
-	Plans []BillingPlan     `json:"plans"`
-	Quote []ModulesPlanView `json:"quote"`
+	Plans        []BillingPlan     `json:"plans"`
+	Quote        []ModulesPlanView `json:"quote"`
+	CreditBlocks []int64           `json:"credit_blocks"`
 }
 
 // BillingPlan is the description's billing.Plan.
@@ -707,7 +712,7 @@ type SignupChallengeResp struct {
 type SignupPinStartReq struct {
 	Email        string          `json:"email"`
 	Pow          *SignupPowInput `json:"pow"`
-	TermsVersion *string         `json:"terms_version,omitempty"`
+	TermsVersion string          `json:"terms_version"`
 }
 
 // SignupPinStartResp is the description's signup.PinStartResp.

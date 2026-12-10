@@ -81,7 +81,7 @@ var methodTable = map[string]MethodSpec{
 }
 
 // subscriptionNames holds every served WebSocket subscription.
-var subscriptionNames = []string{"accountSubscribe", "blockSubscribe", "logsSubscribe", "programSubscribe", "rootSubscribe", "signatureSubscribe", "slotSubscribe", "slotsUpdatesSubscribe"}
+var subscriptionNames = []string{"accountSubscribe", "blockSubscribe", "logsSubscribe", "priceSubscribe", "programSubscribe", "rootSubscribe", "signatureSubscribe", "slotSubscribe", "slotsUpdatesSubscribe"}
 
 // AccountDataEncoding is one of: base58, base64, base64+zstd. A value not listed here is kept as sent.
 type AccountDataEncoding string
@@ -652,6 +652,56 @@ type PerformanceSample struct {
 	NumNonVoteTransactions *uint64 `json:"numNonVoteTransactions,omitempty"`
 	NumSlots               uint64  `json:"numSlots"`
 	SamplePeriodSecs       uint64  `json:"samplePeriodSecs"`
+}
+
+// PriceNotificationRow travels as a JSON array of 4 items; items after them are ignored.
+type PriceNotificationRow struct {
+	Mint      string
+	PriceUSD  *float64
+	TVLUSD    *float64
+	QuoteMint *string
+}
+
+func (t PriceNotificationRow) MarshalJSON() ([]byte, error) {
+	return json.Marshal([4]any{t.Mint, t.PriceUSD, t.TVLUSD, t.QuoteMint})
+}
+
+func (t *PriceNotificationRow) UnmarshalJSON(b []byte) error {
+	if string(b) == "null" {
+		return nil
+	}
+	var a []json.RawMessage
+	if err := json.Unmarshal(b, &a); err != nil {
+		return err
+	}
+	if len(a) < 4 {
+		return fmt.Errorf("carbium: PriceNotificationRow: %d items, want at least 4", len(a))
+	}
+	if err := json.Unmarshal(a[0], &t.Mint); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(a[1], &t.PriceUSD); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(a[2], &t.TVLUSD); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(a[3], &t.QuoteMint); err != nil {
+		return err
+	}
+	return nil
+}
+
+// PriceNotification is sent or received as the spec's PriceNotification.
+type PriceNotification struct {
+	SolUSD    *float64               `json:"solUsd,omitempty"`
+	BuiltUnix *int64                 `json:"builtUnix,omitempty"`
+	Priced    *uint64                `json:"priced,omitempty"`
+	Stale     *uint64                `json:"stale,omitempty"`
+	Noroute   *uint64                `json:"noroute,omitempty"`
+	Total     *uint64                `json:"total,omitempty"`
+	Snapshot  bool                   `json:"snapshot"`
+	Rows      []PriceNotificationRow `json:"rows"`
 }
 
 // PricesRow travels as a JSON array of 4 items; items after them are ignored.

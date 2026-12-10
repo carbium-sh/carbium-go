@@ -123,13 +123,12 @@ func (c *core) stop(plan *retryPlan, attempt int) bool {
 	return attempt >= limit
 }
 
-// sendMode says how a 200 answer is read: one JSON-RPC answer, a batch, or a REST object.
+// sendMode says how a 200 answer is read: one JSON-RPC answer or a batch.
 type sendMode int
 
 const (
 	modeCall sendMode = iota
 	modeBatch
-	modeREST
 )
 
 // send makes one request and applies the retry table. A 200 answer that is a JSON object or array comes back;
@@ -165,7 +164,7 @@ func (c *core) send(ctx context.Context, verb, url string, body []byte, method s
 		isArray := len(trimmed) > 0 && trimmed[0] == '[' && json.Valid(trimmed)
 		if a.status == 200 && (isObject || isArray) {
 			if isArray || mode != modeCall {
-				return a, nil // a batch's per-element errors are the caller's; a REST object is the answer
+				return a, nil // a batch's per-element errors are the caller's
 			}
 			var one rpcAnswer
 			_ = json.Unmarshal(trimmed, &one)
@@ -199,11 +198,7 @@ func (c *core) send(ctx context.Context, verb, url string, body []byte, method s
 			if text == "" {
 				text = "empty body"
 			}
-			what := "malformed JSON-RPC answer: "
-			if mode == modeREST {
-				what = "malformed answer: "
-			}
-			return nil, NewError(ErrorInit{Kind: KindUpstream, Method: method, HTTPStatus: 200, Message: what + text, RequestID: a.header.Get("X-Request-Id")})
+			return nil, NewError(ErrorInit{Kind: KindUpstream, Method: method, HTTPStatus: 200, Message: "malformed JSON-RPC answer: " + text, RequestID: a.header.Get("X-Request-Id")})
 		}
 		if errBody == nil {
 			text := clip(validText(a.body), 200)
