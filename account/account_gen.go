@@ -421,6 +421,8 @@ type UsageQuoteUsage struct {
 	HoursKnown int64            `json:"hours_known"`
 	Unknown    []UsageQuoteGap  `json:"unknown"`
 	Lines      []UsageQuoteLine `json:"lines"`
+	Peak       *UsageQuotePeak  `json:"peak"`
+	Plan       *UsageQuotePlan  `json:"plan"`
 }
 
 // UsageQuoteGap is the description's usage.QuoteGap.
@@ -431,14 +433,30 @@ type UsageQuoteGap struct {
 
 // UsageQuoteLine is the description's usage.QuoteLine.
 type UsageQuoteLine struct {
-	Method         string   `json:"method"`
-	Upstream       string   `json:"upstream"`
-	Calls          int64    `json:"calls"`
-	Failed         int64    `json:"failed"`
-	Refused        *int64   `json:"refused"`
-	CreditsCharged int64    `json:"credits_charged"`
-	P50Ms          *float64 `json:"p50_ms"`
-	P99Ms          *float64 `json:"p99_ms"`
+	Method         string             `json:"method"`
+	Upstream       string             `json:"upstream"`
+	Calls          int64              `json:"calls"`
+	Failed         int64              `json:"failed"`
+	Refused        *int64             `json:"refused"`
+	RefusedBy      map[string]float64 `json:"refused_by"`
+	CreditsCharged int64              `json:"credits_charged"`
+	RespBytes      int64              `json:"resp_bytes"`
+	P50Ms          *float64           `json:"p50_ms"`
+	P99Ms          *float64           `json:"p99_ms"`
+}
+
+// UsageQuotePeak is the description's usage.QuotePeak.
+type UsageQuotePeak struct {
+	RPS      int64              `json:"rps"`
+	At       string             `json:"at"`
+	TriedRPS int64              `json:"tried_rps"`
+	ByMethod map[string]float64 `json:"by_method"`
+}
+
+// UsageQuotePlan is the description's usage.QuotePlan.
+type UsageQuotePlan struct {
+	Name string `json:"name"`
+	RPS  *int64 `json:"rps"`
 }
 
 // SignupAccountFull is the description's signup.AccountFull.
@@ -492,6 +510,7 @@ type BalanceBalanceView struct {
 	Used       int64  `json:"used"`
 	Remaining  int64  `json:"remaining"`
 	RunwaySecs *int64 `json:"runway_secs"`
+	Unlimited  *bool  `json:"unlimited,omitempty"`
 }
 
 // BalanceInvoiceView is the description's balance.InvoiceView.

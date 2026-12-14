@@ -45,6 +45,7 @@ var typeNames = map[string]string{
 	"getMinimumBalanceForRentExemption(config)":      "CommitmentOnlyConfig",
 	"getStakeMinimumDelegation(config)":              "CommitmentOnlyConfig",
 	"getTokenAccountBalance(config)":                 "CommitmentOnlyConfig",
+	"getTokenLargestAccounts(config)":                "CommitmentOnlyConfig",
 	"getTokenSupply(config)":                         "CommitmentOnlyConfig",
 	"SimulateTransactionResult.replacementBlockhash": "LatestBlockhash",
 	"TransactionMeta.returnData":                     "ReturnData",
@@ -197,6 +198,7 @@ var numbers = map[string]string{
 	"Swap.txVersion":                                              "uint64",
 	"SwapParams.compute_unit_price_micro_lamports":                "uint64",
 	"TokenAmount.decimals":                                        "uint64",
+	"TokenLargestAccount.decimals":                                "uint64",
 	"TokenBalance.accountIndex":                                   "uint64",
 	"TransactionConfig.maxSupportedTransactionVersion":            "uint64",
 	"TransactionConfig.minContextSlot":                            "uint64",
@@ -308,4 +310,5 @@ var numbers = map[string]string{
 	"QuoteHealth.tableAgeSecs":                        "float64",
 	"Record_string_number{}":                          "float64",
 	"TokenAmount.uiAmount":                            "float64",
+	"TokenLargestAccount.uiAmount":                    "float64",
 }

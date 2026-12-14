@@ -16,7 +16,7 @@ import (
 )
 
 // Version is this module's version, sent in the solana-client header.
-const Version = "0.2.0"
+const Version = "0.2.1"
 
 // DefaultEndpoint is where the client sends calls unless Options.Endpoint says otherwise.
 const DefaultEndpoint = "https://services.carbium.sh"
@@ -29,6 +29,11 @@ const (
 	MaxBatch = 100
 	// MaxPermitPerBatch is the most methods holding a node slot (MethodSpec.Permit) in one batch.
 	MaxPermitPerBatch = 2
+	// MaxComputePerBatch is the most calls in one batch that need a compute permit: simulateTransaction, or
+	// sendTransaction with preflight. The door refuses a batch over it whole with 400 -32600 BATCH_PERMIT_CAP.
+	MaxComputePerBatch = 1
+	// MaxGetBlockPerBatch is the most getBlock calls in one batch; the door refuses a batch over it the same way.
+	MaxGetBlockPerBatch = 2
 )
 
 // Options tune a Client. The zero value is the default.

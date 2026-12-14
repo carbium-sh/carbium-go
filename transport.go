@@ -411,7 +411,8 @@ func (r BatchResult) Decode(out any) error {
 
 // Batch sends 1 to 100 calls in one JSON-RPC batch and returns their answers in the order sent. A batch the service
 // would refuse is refused before it is sent: a name it does not serve, a method that never batches, DAS mixed with
-// other methods, more than two permit methods, or a body over 51,200 bytes. A refusal of the whole batch is
+// other methods, more than two permit methods, more than one call that needs a compute permit (simulateTransaction,
+// sendTransaction with preflight), more than two getBlock calls, or a body over 51,200 bytes. A refusal of the whole batch is
 // returned as the error; a failed call comes back in its BatchResult.
 func (cl *Client) Batch(ctx context.Context, calls []BatchCall) ([]BatchResult, error) {
 	if err := cl.check("batch"); err != nil {
@@ -421,7 +422,7 @@ func (cl *Client) Batch(ctx context.Context, calls []BatchCall) ([]BatchResult, 
 	if len(calls) == 0 || len(calls) > MaxBatch {
 		return nil, NewError(ErrorInit{Kind: KindRequest, Message: fmt.Sprintf("a batch holds 1 to %d calls, not %d", MaxBatch, len(calls))})
 	}
-	permits, das := 0, 0
+	permits, compute, blocks, das := 0, 0, 0, 0
 	for _, call := range calls {
 		spec, ok := methodTable[call.Method]
 		if !ok {
@@ -433,6 +434,12 @@ func (cl *Client) Batch(ctx context.Context, calls []BatchCall) ([]BatchResult, 
 		if spec.Permit {
 			permits++
 		}
+		if call.Method == "simulateTransaction" || (call.Method == "sendTransaction" && !skipsPreflight(call.Params)) {
+			compute++
+		}
+		if call.Method == "getBlock" {
+			blocks++
+		}
 		if spec.Batch == "das" {
 			das++
 		}
@@ -442,6 +449,12 @@ func (cl *Client) Batch(ctx context.Context, calls []BatchCall) ([]BatchResult, 
 	}
 	if permits > MaxPermitPerBatch {
 		return nil, NewError(ErrorInit{Kind: KindRequest, Message: fmt.Sprintf("a batch holds at most %d permit methods (getAccountInfo, getMultipleAccounts, getTransaction, ...), not %d: split it", MaxPermitPerBatch, permits)})
+	}
+	if compute > MaxComputePerBatch {
+		return nil, NewError(ErrorInit{Kind: KindRequest, Message: fmt.Sprintf("a batch holds at most %d call that needs a compute permit (simulateTransaction, sendTransaction with preflight), not %d: split it", MaxComputePerBatch, compute)})
+	}
+	if blocks > MaxGetBlockPerBatch {
+		return nil, NewError(ErrorInit{Kind: KindRequest, Message: fmt.Sprintf("a batch holds at most %d getBlock calls, not %d: split it", MaxGetBlockPerBatch, blocks)})
 	}
 	first := c.nextID.Add(uint64(len(calls))) - uint64(len(calls)) + 1
 	reqs := make([]request, len(calls))
@@ -538,4 +551,20 @@ func (cl *Client) check(method string) error {
 		return NewError(ErrorInit{Kind: KindRequest, Method: method, Message: "this carbium.Client was not made by NewClient: make one with carbium.NewClient"})
 	}
 	return nil
+}
+
+// skipsPreflight reports whether a sendTransaction call's config sets skipPreflight: such a send needs no compute permit.
+func skipsPreflight(params any) bool {
+	b, err := json.Marshal(params)
+	if err != nil {
+		return false
+	}
+	var p []json.RawMessage
+	if json.Unmarshal(b, &p) != nil || len(p) < 2 {
+		return false
+	}
+	var config struct {
+		SkipPreflight bool `json:"skipPreflight"`
+	}
+	return json.Unmarshal(p[1], &config) == nil && config.SkipPreflight
 }

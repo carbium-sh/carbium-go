@@ -71,7 +71,8 @@ page, err := c.GetAssetsByOwner(ctx, carbium.GetAssetsByOwnerParams{OwnerAddress
 var slot uint64
 err = c.Call(ctx, "getSlot", []any{map[string]string{"commitment": "confirmed"}}, &slot)
 
-// A JSON-RPC batch: 1 to 100 calls, at most two permit methods, DAS only with DAS. Scans, getSupply,
+// A JSON-RPC batch: 1 to 100 calls, at most two permit methods, one simulateTransaction or preflighted
+// sendTransaction and two getBlock calls, DAS only with DAS. Scans (getTokenLargestAccounts among them), getSupply,
 // getLargestAccounts, the fee extras, getTransactionsForAddress and the quote plane never batch.
 res, err := c.Batch(ctx, []carbium.BatchCall{{Method: "getSlot"}, {Method: "getHealth"}})
 err = res[0].Decode(&slot)
@@ -79,9 +80,9 @@ err = res[0].Decode(&slot)
 
 `getTransaction` and `getBlock` send `maxSupportedTransactionVersion: 1` unless your config sets it.
 
-Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed by rows, up to 100,005 credits;
-`getProgramAccounts` costs 505; a `getTransactionsForAddress` walk costs 55 plus 50 per upstream call, up to 51,255 at
-`limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
+Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed by rows, 1 credit for 20 then 1 per row,
+up to 9,981 credits; `getProgramAccounts` costs 10; a `getTransactionsForAddress` walk costs 1 plus 1 per upstream call
+after the first, up to 1,025 at `limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
 one in a loop.
 
 ### Swap: quote, build, sign with your own wallet, send
@@ -296,8 +297,9 @@ Keyless, 300 requests a minute per client. These four calls are the token API's 
 
 ## Limits checked before sending
 
-Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods; DAS only with DAS; methods that never batch
-are refused in a batch; a method the services do not serve is refused before it is sent; token `Batch` up to 500
+Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods, one call that needs a compute permit
+(`simulateTransaction`, `sendTransaction` with preflight) and two `getBlock` calls (the client refuses a batch over them
+before sending it, a request error with no code; the door's own answer to one is 400 `-32600` `BATCH_PERMIT_CAP`); DAS only with DAS; methods that never batch are refused in a batch; a method the services do not serve is refused before it is sent; token `Batch` up to 500
 mints.
 
 ## Working on this module

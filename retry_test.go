@@ -420,6 +420,10 @@ func TestCase18ABatchTheServiceWouldRefuseIsRefusedBeforeItIsSent(t *testing.T) 
 		{[]BatchCall{{Method: "getAsset", Params: GetAssetParams{ID: "x"}}, {Method: "getSlot"}}, "DAS"},
 		{[]BatchCall{{Method: "getAccountInfo", Params: []any{"a"}}, {Method: "getTransaction", Params: []any{"b"}}, {Method: "getMultipleAccounts", Params: []any{[]string{"c"}}}}, "permit"},
 		{[]BatchCall{{Method: "getMultipleAccounts", Params: []any{keys}}}, "51200"},
+		{[]BatchCall{{Method: "simulateTransaction", Params: []any{"a"}}, {Method: "simulateTransaction", Params: []any{"b"}}}, "compute permit"},
+		{[]BatchCall{{Method: "simulateTransaction", Params: []any{"a"}}, {Method: "sendTransaction", Params: []any{"b"}}}, "compute permit"},
+		{[]BatchCall{{Method: "getBlock", Params: []any{1}}, {Method: "getBlock", Params: []any{2}}, {Method: "getBlock", Params: []any{3}}}, "getBlock calls, not 3"},
+		{[]BatchCall{{Method: "getSlot"}, {Method: "getTokenLargestAccounts", Params: []any{"m"}}}, "not batchable"},
 	} {
 		_, err := c.Batch(ctx, tc.calls)
 		if e := asError(t, err); e.Kind != KindRequest || !strings.Contains(e.Message, tc.want) {
@@ -432,6 +436,30 @@ func TestCase18ABatchTheServiceWouldRefuseIsRefusedBeforeItIsSent(t *testing.T) 
 	}
 	if n := len(p.seen()); n != 0 {
 		t.Fatalf("%d requests sent, want 0", n)
+	}
+}
+
+func TestABatchWithASkipPreflightSendNeedsNoComputePermitAndTwoGetBlockCallsShareIt(t *testing.T) {
+	p := plant(t, reply{answer: func(body []byte) string {
+		var calls []struct{ ID uint64 }
+		_ = json.Unmarshal(body, &calls)
+		var out []map[string]any
+		for _, call := range calls {
+			out = append(out, map[string]any{"jsonrpc": "2.0", "id": call.ID, "result": nil})
+		}
+		b, _ := json.Marshal(out)
+		return string(b)
+	}})
+	c, _ := testClient(t, p, nil)
+	skip := true
+	res, err := c.Batch(context.Background(), []BatchCall{
+		{Method: "simulateTransaction", Params: []any{"a"}},
+		{Method: "sendTransaction", Params: []any{"b", &SendTransactionConfig{SkipPreflight: &skip}}},
+		{Method: "getBlock", Params: []any{1}},
+		{Method: "getBlock", Params: []any{2}},
+	})
+	if err != nil || len(res) != 4 || len(p.seen()) != 1 {
+		t.Fatalf("err %v, %d results, %d requests: want the batch sent once", err, len(res), len(p.seen()))
 	}
 }
 

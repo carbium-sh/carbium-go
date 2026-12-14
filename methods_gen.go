@@ -62,6 +62,7 @@ var methodTable = map[string]MethodSpec{
 	"getTokenAccounts":                  {Plane: "das", ByName: true, Batch: "das", Permit: false, GoName: "GetTokenAccounts"},
 	"getTokenAccountsByDelegate":        {Plane: "rpc", ByName: false, Batch: "never", Permit: false, GoName: "GetTokenAccountsByDelegate"},
 	"getTokenAccountsByOwner":           {Plane: "rpc", ByName: false, Batch: "never", Permit: false, GoName: "GetTokenAccountsByOwner"},
+	"getTokenLargestAccounts":           {Plane: "rpc", ByName: false, Batch: "never", Permit: false, GoName: "GetTokenLargestAccounts"},
 	"getTokenSupply":                    {Plane: "rpc", ByName: false, Batch: "any", Permit: true, GoName: "GetTokenSupply"},
 	"getTransaction":                    {Plane: "rpc", ByName: false, Batch: "any", Permit: true, GoName: "GetTransaction"},
 	"getTransactionCount":               {Plane: "rpc", ByName: false, Batch: "any", Permit: false, GoName: "GetTransactionCount"},
@@ -1136,6 +1137,15 @@ type TokenAccountsFilter struct {
 	ProgramID string `json:"programId,omitempty"`
 }
 
+// TokenLargestAccount is sent or received as the spec's TokenLargestAccount.
+type TokenLargestAccount struct {
+	Amount         string   `json:"amount"`
+	Decimals       uint64   `json:"decimals"`
+	UIAmount       *float64 `json:"uiAmount"`
+	UIAmountString string   `json:"uiAmountString"`
+	Address        string   `json:"address"`
+}
+
 // TransactionAccountKey is sent or received as the spec's TransactionAccountKey.
 type TransactionAccountKey struct {
 	Pubkey   string           `json:"pubkey"`
@@ -1843,6 +1853,15 @@ func (c *Client) GetTokenAccountsByDelegate(ctx context.Context, delegate string
 func (c *Client) GetTokenAccountsByOwner(ctx context.Context, owner string, filter TokenAccountsFilter, config *AccountInfoConfig) (*WithContext[[]KeyedAccount], error) {
 	var out WithContext[[]KeyedAccount]
 	if err := c.call(ctx, "getTokenAccountsByOwner", positional(owner, filter, opt(config)), &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// GetTokenLargestAccounts calls getTokenLargestAccounts. It never shares a batch.
+func (c *Client) GetTokenLargestAccounts(ctx context.Context, mint string, config *CommitmentOnlyConfig) (*WithContext[[]TokenLargestAccount], error) {
+	var out WithContext[[]TokenLargestAccount]
+	if err := c.call(ctx, "getTokenLargestAccounts", positional(mint, opt(config)), &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
