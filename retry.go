@@ -68,6 +68,9 @@ func decideRetry(rc retryContext) *retryPlan {
 		if msg == "compat verbs not initialised" {
 			return withAttempts(standardPlan, 3)
 		}
+		if strings.HasPrefix(msg, "quote upstream not configured") {
+			return nil // no quote service behind this endpoint: stop (skill.md)
+		}
 		return standardPlan
 	case 504:
 		if strings.HasPrefix(msg, "upstream_slow") {
@@ -99,6 +102,9 @@ func decideRetry(rc retryContext) *retryPlan {
 		case -32014:
 			return &retryPlan{base: time.Second, cap: time.Second, maxAttempts: 4} // block status not yet available
 		case -32005, -32021, -32024, -32026:
+			if rc.code == -32005 && strings.Contains(msg, "holds all the price streams") {
+				return nil // the account holds all the price streams its plan includes: close one first (skill.md)
+			}
 			return standardPlan
 		case -32011:
 			if msg == "das upstream timed out" {

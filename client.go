@@ -10,13 +10,14 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 )
 
 // Version is this module's version, sent in the solana-client header.
-const Version = "0.2.1"
+const Version = "0.2.2"
 
 // DefaultEndpoint is where the client sends calls unless Options.Endpoint says otherwise.
 const DefaultEndpoint = "https://services.carbium.sh"
@@ -95,14 +96,33 @@ func (s *secret) MarshalJSON() ([]byte, error)  { return json.Marshal(s.String()
 func (s *secret) MarshalText() ([]byte, error)  { return []byte(s.String()), nil }
 
 var (
-	serviceKey = regexp.MustCompile(`^c_serv_[A-Za-z0-9]+$`)
-	keyInURL   = regexp.MustCompile(`(?i)(api[-_]?key|apikey|token)=|c_serv_|c_acct_`)
+	serviceKey  = regexp.MustCompile(`^c_serv_[A-Za-z0-9]+$`)
+	keyInURL    = regexp.MustCompile(`(?i)c_serv_|c_acct_|whsec_|api-key\.|(api[-_]?key|token)=`)
+	percentByte = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
 )
+
+// carriesKey reports whether s holds a key or a token in any spelling or position: a key label (c_serv_, c_acct_,
+// whsec_) anywhere, the subprotocol form api-key.<key>, or a parameter whose name is or ends in api-key, api_key,
+// apiKey or token, in any case. It reads s without tabs and line breaks and percent-decoded until it no longer changes,
+// so a split or encoded label or name reads as itself. stream.Connect keeps a copy, since the stream is its own module.
+func carriesKey(s string) bool {
+	s = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(s)
+	for {
+		once := percentByte.ReplaceAllStringFunc(s, func(h string) string {
+			b, _ := strconv.ParseUint(h[1:], 16, 8)
+			return string([]byte{byte(b)})
+		})
+		if once == s {
+			return keyInURL.MatchString(s)
+		}
+		s = once
+	}
+}
 
 // CheckEndpoint refuses an endpoint that carries a key or is not an http, https, ws or wss URL. The sub-packages
 // use it; the endpoint itself is never echoed, since it may hold a key.
 func CheckEndpoint(endpoint string, schemes ...string) error {
-	if keyInURL.MatchString(endpoint) {
+	if carriesKey(endpoint) {
 		return NewError(ErrorInit{Kind: KindRequest, Message: "put the key in the key argument, not in the URL: a key in a URL ends up in logs"})
 	}
 	u, err := url.Parse(endpoint)

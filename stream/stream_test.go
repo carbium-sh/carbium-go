@@ -502,13 +502,51 @@ func TestThePingGoesInTheStreamWithOneUnanswered(t *testing.T) {
 	}
 }
 
-func TestAKeyOfTheWrongKindOrInTheEndpointIsRefused(t *testing.T) {
+func TestAKeyOfTheWrongKindIsRefused(t *testing.T) {
 	var e *Error
 	if _, err := Connect("c_acct_"+"Abc123Def", nil); !errors.As(err, &e) || e.Kind != "auth" {
 		t.Fatal(err)
 	}
-	if _, err := Connect(testKey, &Options{Endpoint: "services.carbium.sh:9443/" + testKey}); !errors.As(err, &e) || e.Kind != "request" || strings.Contains(err.Error(), testKey) {
-		t.Fatal(err)
+}
+
+// A key or token in a URL, one shape a row: the same 24 rows run in every Carbium SDK. {s} is the scheme (https, or wss
+// for the socket), {S} and {M} its upper and mixed case; opaque is a key-like value with no label.
+const opaque = "Opaque0Value1"
+
+func keyShapes(k, a string) []string {
+	v := opaque
+	return []string{
+		"{s}://{h}/?api-key=" + v, "{s}://{h}/?API-KEY=" + v, "{s}://{h}/?apiKey=" + v, "{s}://{h}/?a=1&Api_Key=" + v,
+		"{s}://{h}/?token=" + v, "{s}://{h}/?x=" + k, "{s}://{h}/" + k, "{s}://{h}/v1/" + k, "{s}://{h}/a/b/" + k + "/c",
+		"{s}://{h}/v1/" + strings.ToUpper(k), "{S}://{h}/v1/" + k, "{M}://{h}/?api-key=" + v, "{s}://" + k + "@{h}/",
+		"{s}://u:" + k + "@{h}/", "{s}://{h}/#" + k, "{s}://{h}/#api-key=" + v, "{s}://{h}/?api%2Dkey=" + v,
+		"{s}://{h}/?x=" + strings.ReplaceAll(k, "_", "%5F"), "{s}://{h}/v1/" + strings.ReplaceAll(k, "_", "%255F"),
+		"{s}://{h}/v1/" + a, "{s}://{h}/?s=whsec_" + v, "{s}://{h}/v1/" + strings.Replace(k, "_s", "_\ts", 1),
+		"{s}://{h}/?api-ke\ny=" + v, "{s}://{h}/v1/api-key." + v,
+	}
+}
+
+func shape(template, scheme string) string {
+	return strings.NewReplacer("{s}", scheme, "{S}", strings.ToUpper(scheme), "{M}", strings.ToUpper(scheme[:1])+scheme[1:], "{h}", "example.test").Replace(template)
+}
+
+func TestAKeyOrTokenInTheEndpointIsRefusedInEverySpellingAndPositionAndItsOwnAddressesPass(t *testing.T) {
+	for _, tmpl := range keyShapes(testKey, "c_acct_"+"stream000000000000000") {
+		e := shape(tmpl, "https")
+		var se *Error
+		if _, err := Connect(testKey, &Options{Endpoint: e}); !errors.As(err, &se) || se.Kind != "request" || !strings.Contains(err.Error(), "not in the endpoint") {
+			t.Errorf("Connect(%q): %v", e, err)
+		} else if msg := err.Error(); strings.Contains(msg, "example") || strings.Contains(msg, opaque) || strings.Contains(msg, "stream0") {
+			t.Errorf("Connect(%q): the refusal quotes the endpoint: %v", e, err)
+		}
+	}
+	for _, e := range []string{DefaultEndpoint, "127.0.0.1:10000", "localhost:10000"} {
+		c, err := Connect(testKey, &Options{Endpoint: e})
+		if err != nil {
+			t.Errorf("Connect(%q): %v", e, err)
+			continue
+		}
+		_ = c.Close()
 	}
 }
 
@@ -650,13 +688,33 @@ func TestNilFilterValuesAreRefusedOrReadSafely(t *testing.T) {
 	}
 }
 
-func TestNoResumeAtConfirmedOrFinalized(t *testing.T) {
-	for _, level := range []geyserpb.CommitmentLevel{geyserpb.CommitmentLevel_CONFIRMED, geyserpb.CommitmentLevel_FINALIZED} {
-		f := &fake{script: []func(grpc.ServerStream) error{func(s grpc.ServerStream) error { send(s, slotUpdate(9)); return status.Error(codes.Unavailable, "x") }, nil}}
+// skill.md: a stream that ended may have a gap. At confirmed or finalized commitment, before any slot, or with a replay
+// floor that cannot be read, nothing can be resumed: the caller re-seeds before it goes live (it went live over the gap).
+func TestAReconnectThatCannotResumeReseedsBeforeGoingLive(t *testing.T) {
+	confirmed, finalized := geyserpb.CommitmentLevel_CONFIRMED, geyserpb.CommitmentLevel_FINALIZED
+	withSlot := func(s grpc.ServerStream) error { send(s, slotUpdate(9)); return status.Error(codes.Unavailable, "x") }
+	noSlot := func(grpc.ServerStream) error { return status.Error(codes.Unavailable, "x") }
+	for _, tc := range []struct {
+		name       string
+		level      *geyserpb.CommitmentLevel
+		first      func(grpc.ServerStream) error
+		failReplay bool
+		reseed     *uint64
+		unary      int
+	}{
+		{"confirmed", &confirmed, withSlot, false, proto.Uint64(9), 0},
+		{"finalized", &finalized, withSlot, false, proto.Uint64(9), 0},
+		{"before any slot", nil, noSlot, false, nil, 0},
+		{"floor unreadable", nil, withSlot, true, proto.Uint64(9), 1},
+	} {
+		f := &fake{script: []func(grpc.ServerStream) error{tc.first, nil}}
+		if tc.failReplay {
+			f.floorErr = status.Error(codes.Unavailable, "cfan downstream unavailable")
+		}
 		c := start(t, f)
 		r := &recorder{}
 		filters := slotsOnly()
-		filters.Commitment = &level
+		filters.Commitment = tc.level
 		rc, _ := c.SubscribeWithReconnect(context.Background(), filters, r.hook(c))
 		eventually(t, "the second subscribe", func() bool { return len(f.firstRequests()) == 2 })
 		rc.Close()
@@ -664,8 +722,14 @@ func TestNoResumeAtConfirmedOrFinalized(t *testing.T) {
 		f.mu.Lock()
 		unary := append([]string(nil), f.unary...)
 		f.mu.Unlock()
-		if f.firstRequests()[1].FromSlot != nil || len(unary) != 0 {
-			t.Fatalf("%v: from_slot %v, unary calls %v: no resume and no replay read off processed", level, f.firstRequests()[1].FromSlot, unary)
+		r.mu.Lock()
+		reseeds := append([]*uint64(nil), r.reseeds...)
+		r.mu.Unlock()
+		if f.firstRequests()[1].FromSlot != nil || len(unary) != tc.unary {
+			t.Fatalf("%s: from_slot %v, unary calls %v", tc.name, f.firstRequests()[1].FromSlot, unary)
+		}
+		if len(reseeds) != 1 || (reseeds[0] == nil) != (tc.reseed == nil) || (tc.reseed != nil && *reseeds[0] != *tc.reseed) {
+			t.Fatalf("%s: reseeds %v, want one with last slot %v", tc.name, reseeds, tc.reseed)
 		}
 	}
 }

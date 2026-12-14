@@ -62,6 +62,75 @@ func builders(hc *http.Client) map[string]func(endpoint string) error {
 	}
 }
 
+// A key or token in a URL, one shape a row: the same 24 rows run in every Carbium SDK. {s} is the scheme (https, or wss
+// for the socket), {S} and {M} its upper and mixed case; opaque is a key-like value with no label.
+const opaque = "Opaque0Value1"
+
+func keyShapes(k, a string) []string {
+	v := opaque
+	return []string{
+		"{s}://{h}/?api-key=" + v, "{s}://{h}/?API-KEY=" + v, "{s}://{h}/?apiKey=" + v, "{s}://{h}/?a=1&Api_Key=" + v,
+		"{s}://{h}/?token=" + v, "{s}://{h}/?x=" + k, "{s}://{h}/" + k, "{s}://{h}/v1/" + k, "{s}://{h}/a/b/" + k + "/c",
+		"{s}://{h}/v1/" + strings.ToUpper(k), "{S}://{h}/v1/" + k, "{M}://{h}/?api-key=" + v, "{s}://" + k + "@{h}/",
+		"{s}://u:" + k + "@{h}/", "{s}://{h}/#" + k, "{s}://{h}/#api-key=" + v, "{s}://{h}/?api%2Dkey=" + v,
+		"{s}://{h}/?x=" + strings.ReplaceAll(k, "_", "%5F"), "{s}://{h}/v1/" + strings.ReplaceAll(k, "_", "%255F"),
+		"{s}://{h}/v1/" + a, "{s}://{h}/?s=whsec_" + v, "{s}://{h}/v1/" + strings.Replace(k, "_s", "_\ts", 1),
+		"{s}://{h}/?api-ke\ny=" + v, "{s}://{h}/v1/api-key." + v,
+	}
+}
+
+func shape(template, scheme string) string {
+	return strings.NewReplacer("{s}", scheme, "{S}", strings.ToUpper(scheme), "{M}", strings.ToUpper(scheme[:1])+scheme[1:], "{h}", "example.test").Replace(template)
+}
+
+func TestAKeyOrTokenInAURLIsRefusedInEverySpellingAndPositionBeforeAnyRequestLeaves(t *testing.T) {
+	sent := &counting{}
+	hc := &http.Client{Transport: sent}
+	for _, tmpl := range keyShapes(endpointKey, endpointAcct) {
+		e := shape(tmpl, "https")
+		builds := builders(hc)
+		builds["ws.New wss"] = func(string) error {
+			_, err := ws.New(endpointKey, &ws.Options{URL: shape(tmpl, "wss"), HTTPClient: hc})
+			return err
+		}
+		for name, build := range builds {
+			err := build(e)
+			var ce *carbium.Error
+			if !errors.As(err, &ce) || ce.Kind != carbium.KindRequest || !strings.Contains(err.Error(), "not in the URL") {
+				t.Errorf("%s(%q): %v", name, e, err)
+			} else if msg := err.Error(); strings.Contains(msg, "example") || strings.Contains(msg, opaque) || strings.Contains(msg, "Endpoint0") {
+				t.Errorf("%s(%q): the refusal quotes the URL: %v", name, e, err)
+			}
+		}
+	}
+	if n := sent.n.Load(); n != 0 {
+		t.Fatalf("%d requests left for refused endpoints", n)
+	}
+}
+
+func TestEveryServedEndpointAndLocalAddressStillPassesAndTheSocketMapsHTTPSInAnyCase(t *testing.T) {
+	for name, build := range builders(nil) {
+		for _, e := range []string{"https://services.carbium.sh", "https://carbium.sh", "https://dex.carbium.io/api/dca", "https://tokens.carbium.io",
+			"HTTPS://services.carbium.sh", "https://example.test/v1/tokens?cluster=mainnet-beta", "http://127.0.0.1:8899", "http://localhost:8899"} {
+			if err := build(e); err != nil {
+				t.Errorf("%s(%q): %v", name, e, err)
+			}
+		}
+	}
+	for e, want := range map[string]string{"wss://services.carbium.sh": "wss://services.carbium.sh", "Wss://services.carbium.sh": "Wss://services.carbium.sh",
+		"HTTPS://services.carbium.sh": "wss://services.carbium.sh", "Http://127.0.0.1:8900/": "ws://127.0.0.1:8900"} {
+		s, err := ws.New(endpointKey, &ws.Options{URL: e})
+		if err != nil {
+			t.Errorf("ws.New(%q): %v", e, err)
+			continue
+		}
+		if got := fmt.Sprint(s); !strings.Contains(got, "url: "+want+",") {
+			t.Errorf("ws.New(%q) dials %s, want %s", e, got, want)
+		}
+		_ = s.Close()
+	}
+}
+
 func TestACleartextEndpointIsRefusedUnlessItsHostIsLoopbackBeforeAnyRequestLeaves(t *testing.T) {
 	sent := &counting{}
 	hc := &http.Client{Transport: sent}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -138,15 +137,12 @@ func (c *core) send(ctx context.Context, verb, url string, body []byte, method s
 		return nil, NewError(ErrorInit{Kind: KindRequest, Method: method, Message: fmt.Sprintf("the request body is %d bytes; the cap is %d: split the batch or narrow the call", n, MaxBodyBytes)})
 	}
 	for attempt := 1; ; attempt++ {
-		a, attemptTimedOut, err := c.do(ctx, verb, url, body)
+		a, err := c.do(ctx, verb, url, body)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, context.Cause(ctx) // the caller's own cancel or deadline, as it is
 			}
-			plan := decideRetry(retryContext{method: method})
-			if plan != nil && attemptTimedOut {
-				plan = withAttempts(plan, 2) // a read that outran the client timeout is tried once more
-			}
+			plan := decideRetry(retryContext{method: method}) // a network error or a timeout, with no answer: 4 attempts (skill.md)
 			if c.stop(plan, attempt) {
 				return nil, NewError(ErrorInit{Kind: KindTransport, Method: method, Message: err.Error(), Retryable: plan != nil, Cause: err})
 			}
@@ -221,21 +217,17 @@ func (c *core) send(ctx context.Context, verb, url string, body []byte, method s
 	}
 }
 
-// do makes one attempt. timedOut is true only when this attempt's own deadline ended it: a dial or TLS timeout of
-// the HTTP client is a network error like any other.
-func (c *core) do(ctx context.Context, verb, url string, body []byte) (a *answer, timedOut bool, err error) {
+// do makes one attempt, within the client's per-attempt timeout.
+func (c *core) do(ctx context.Context, verb, url string, body []byte) (*answer, error) {
 	actx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	defer func() {
-		timedOut = err != nil && ctx.Err() == nil && errors.Is(actx.Err(), context.DeadlineExceeded)
-	}()
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(actx, verb, url, rd)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -247,14 +239,14 @@ func (c *core) do(ctx context.Context, verb, url string, body []byte) (a *answer
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	return &answer{status: resp.StatusCode, header: resp.Header, body: data}, false, nil
+	return &answer{status: resp.StatusCode, header: resp.Header, body: data}, nil
 }
 
 func validText(b []byte) string {

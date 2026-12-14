@@ -255,12 +255,9 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-func TestAServiceKeyAndAKeyInTheURLAreRefused(t *testing.T) {
+func TestAServiceKeyIsRefused(t *testing.T) {
 	var e *carbium.Error
 	if _, err := New(servKey, nil); !errors.As(err, &e) || e.Kind != carbium.KindAuth || strings.Contains(err.Error(), servKey) {
-		t.Fatal(err)
-	}
-	if _, err := New(acctKey, &Options{BaseURL: "https://carbium.sh/?api_key=" + acctKey}); !errors.As(err, &e) || e.Kind != carbium.KindRequest || strings.Contains(err.Error(), acctKey) {
 		t.Fatal(err)
 	}
 }

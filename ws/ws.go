@@ -102,6 +102,8 @@ type Socket struct {
 	lastClose CloseInfo
 
 	attempt, overloadCloses          int
+	creditsPendingCloses             int
+	gap                              bool // a 1012 stream_gap_reseed_required close, kept across failed handshakes until OnReseed has it
 	creditsExhaustedOnce, everOpened bool
 
 	// Swappable for tests.
@@ -140,7 +142,13 @@ func New(apiKey string, opts *Options) (*Socket, error) {
 	if u == "" {
 		u = DefaultURL
 	}
-	u = strings.TrimRight(strings.Replace(strings.Replace(u, "https://", "wss://", 1), "http://", "ws://", 1), "/")
+	for _, m := range [][2]string{{"https://", "wss://"}, {"http://", "ws://"}} { // the scheme in any case
+		if len(u) >= len(m[0]) && strings.EqualFold(u[:len(m[0])], m[0]) {
+			u = m[1] + u[len(m[0]):]
+			break
+		}
+	}
+	u = strings.TrimRight(u, "/")
 	if err := carbium.CheckEndpoint(u, "wss", "ws"); err != nil {
 		return nil, err
 	}
@@ -476,11 +484,16 @@ func (s *Socket) run() {
 		watchMu.Unlock()
 		go func() {
 			s.rebindAll(gen)
+			// one lock for the check and the gap: a connection that dropped meanwhile leaves the gap to the next one
 			s.mu.Lock()
-			still := s.gen == gen && s.state == StateOpen
+			tell := reconnect && s.opts.OnReseed != nil && s.gen == gen && s.state == StateOpen && s.conn == conn
+			gap := tell && s.gap
+			if tell {
+				s.gap = false
+			}
 			s.mu.Unlock()
-			if reconnect && still && s.opts.OnReseed != nil {
-				s.opts.OnReseed(last, last.Code == 1012 && last.Reason == "stream_gap_reseed_required")
+			if tell {
+				s.opts.OnReseed(last, gap)
 			}
 		}()
 		info := s.read(conn)
@@ -490,6 +503,9 @@ func (s *Socket) run() {
 		s.mu.Lock()
 		s.conn = nil
 		s.lastClose = info
+		if info.Code == 1012 && info.Reason == "stream_gap_reseed_required" {
+			s.gap = true
+		}
 		pending := s.pending
 		s.pending = map[uint64]pendingCall{}
 		s.byServer = map[uint64]*Subscription{}
@@ -532,6 +548,11 @@ func (s *Socket) afterClose(info CloseInfo, opened bool, status int, retryAfter 
 	r := s.random()
 	var delay time.Duration
 	s.mu.Lock()
+	if info.Code != 1013 || info.Reason != "credits_pending" {
+		// a close of another kind ends a run of credits_pending closes; a notification does not: the server sends that
+		// close after bytes it has delivered
+		s.creditsPendingCloses = 0
+	}
 	var fatal *carbium.Error
 	switch {
 	case info.Code == 1008 && strings.HasPrefix(info.Reason, "key_"):
@@ -545,7 +566,15 @@ func (s *Socket) afterClose(info CloseInfo, opened bool, status int, retryAfter 
 	case info.Code == 1008:
 		fatal = carbium.NewError(carbium.ErrorInit{Kind: carbium.KindSocket, Code: 1008, Reason: info.Reason, Message: "the server closed the socket: " + info.Reason})
 	case info.Code == 1013 && info.Reason == "credits_pending":
-		delay = time.Second + time.Duration(r*float64(500*time.Millisecond))
+		// about 1 s for the first three in a row (skill.md: back off after 3 failed reconnects), then 2 to 4 s, doubling to 30 s
+		n := s.creditsPendingCloses
+		s.creditsPendingCloses++
+		if n < 3 {
+			delay = time.Second + time.Duration(r*float64(500*time.Millisecond))
+		} else {
+			limit := min(30*time.Second, time.Second<<min(n-1, 5))
+			delay = limit/2 + time.Duration(r*float64(limit/2))
+		}
 	case info.Code == 1013:
 		limit := min(30*time.Second, time.Second<<min(s.overloadCloses, 5))
 		s.overloadCloses++
@@ -700,7 +729,9 @@ func (s *Socket) bind(sub *Subscription, gen uint64) {
 			if err.Kind == carbium.KindSocket {
 				return // the close handler binds again on the next connection
 			}
-			if err.Code == -32005 && (err.Reason == "" || retryReasons[err.Reason]) && attempt < 4 {
+			// as the retry table has it: waiting cannot free a price stream the account holds, close one first (skill.md)
+			full := strings.Contains(err.Message, "holds all the price streams")
+			if err.Code == -32005 && !full && (err.Reason == "" || retryReasons[err.Reason]) && attempt < 4 {
 				hint := err.RetryAfter
 				if hint == 0 {
 					hint = time.Second

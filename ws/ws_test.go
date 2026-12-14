@@ -323,6 +323,71 @@ func TestClose1013CreditsPendingReconnectsAndBindsAgain(t *testing.T) {
 	}
 }
 
+// skill.md: reconnect after about 1 s, back off after 3 failed reconnects (it reconnected every second forever).
+// Each connection delivers a notification first: the server sends this close after bytes it delivered.
+func TestClose1013CreditsPendingFourTimesInARowBacksOffAfterTheThird(t *testing.T) {
+	pending := func(c *websocket.Conn, f *fake) {
+		f.serve(c, func(c *websocket.Conn, req wsRequest) int {
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": 7})
+			_ = c.Write(context.Background(), websocket.MessageText, b)
+			notify(c, "slotNotification", 7, `{"slot":1,"parent":0,"root":0}`)
+			_ = c.Close(1013, "credits_pending")
+			return doStop
+		})
+	}
+	f := newFake(t, pending, pending, pending, pending, nil)
+	s, h := socket(t, f, nil)
+	sub, err := s.SlotSubscribe(func(SlotInfo) {})
+	ready(t, sub, err)
+	for deadline := time.Now().Add(5 * time.Second); f.connections() < 5 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if w := h.waits(); len(w) != 4 || w[0] != time.Second || w[1] != time.Second || w[2] != time.Second || w[3] != 2*time.Second {
+		t.Fatalf("waits %v, want [1s 1s 1s 2s]", w)
+	}
+}
+
+// The gap flag outlives a reconnect that opened and closed before OnReseed ran (it read the last close, then lost).
+func TestAGapIsToldWhenTheReconnectAfterItClosesBeforeItsReseed(t *testing.T) {
+	gone := func(c *websocket.Conn, f *fake) { _ = c.Close(websocket.StatusGoingAway, "server_shutdown") }
+	f := newFake(t, ackThenClose(1012, "stream_gap_reseed_required"), gone, nil)
+	s, h := socket(t, f, nil)
+	sub, err := s.RootSubscribe(func(uint64) {})
+	ready(t, sub, err)
+	if !wait(t, h.reseed, "reseed") {
+		t.Fatal("gap must be true: the stream_gap_reseed_required close was never told")
+	}
+}
+
+// skill.md: -32005 "holds all the price streams" means close one first; "price stream upstream is unavailable" means resend.
+func TestAFullSetOfPriceStreamsIsFinalAndABusyPriceUpstreamIsResent(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		sent    int
+	}{{"this account holds all the price streams its quote plan includes; close one first", 1}, {"price stream upstream is unavailable, retry", 2}} {
+		calls := 0
+		f := newFake(t, func(c *websocket.Conn, f *fake) {
+			f.serve(c, func(c *websocket.Conn, req wsRequest) int {
+				if calls++; calls > 1 {
+					return doAck
+				}
+				_ = c.Write(context.Background(), websocket.MessageText, []byte(`{"jsonrpc":"2.0","id":`+itoa(req.ID)+`,"error":{"code":-32005,"message":"`+tc.message+`","data":{"retryAfterMs":100}}}`))
+				return doNothing
+			})
+		})
+		s, _ := socket(t, f, nil)
+		sub, err := s.PriceSubscribe(nil, func(carbium.PriceNotification) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = sub.Ready(context.Background())
+		var e *carbium.Error
+		if got := len(f.requests()); got != tc.sent || (tc.sent == 1) != (errors.As(err, &e) && e.Code == -32005 && !e.Retryable) {
+			t.Fatalf("%q: %d subscribes, ready %v", tc.message, got, err)
+		}
+	}
+}
+
 func TestClose1012GapReconnectsAtOnceAndReseedsWithGap(t *testing.T) {
 	f := newFake(t, ackThenClose(1012, "stream_gap_reseed_required"), nil)
 	s, h := socket(t, f, nil)
@@ -458,12 +523,9 @@ func TestSignatureFiresOnceAndBlockAsksForVersionOne(t *testing.T) {
 	}
 }
 
-func TestAKeyInTheURLOrAnAccountKeyIsRefusedBeforeAnyConnection(t *testing.T) {
+func TestAnAccountKeyIsRefusedBeforeAnyConnection(t *testing.T) {
 	var e *carbium.Error
 	if _, err := New("c_acct_"+"Abc123Def", nil); !errors.As(err, &e) || e.Kind != carbium.KindAuth {
-		t.Fatal(err)
-	}
-	if _, err := New(testKey, &Options{URL: "wss://services.carbium.sh/?api-key=" + testKey}); !errors.As(err, &e) || e.Kind != carbium.KindRequest || strings.Contains(err.Error(), testKey) {
 		t.Fatal(err)
 	}
 	s, _ := New(testKey, nil)

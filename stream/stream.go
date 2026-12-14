@@ -86,7 +86,30 @@ type Client struct {
 	pingEvery time.Duration
 }
 
-var serviceKey = regexp.MustCompile(`^c_serv_[A-Za-z0-9]+$`)
+var (
+	serviceKey  = regexp.MustCompile(`^c_serv_[A-Za-z0-9]+$`)
+	keyInURL    = regexp.MustCompile(`(?i)c_serv_|c_acct_|whsec_|api-key\.|(api[-_]?key|token)=`)
+	percentByte = regexp.MustCompile(`%[0-9A-Fa-f]{2}`)
+)
+
+// carriesKey reports whether s holds a key or a token in any spelling or position: a key label (c_serv_, c_acct_,
+// whsec_) anywhere, the subprotocol form api-key.<key>, or a parameter whose name is or ends in api-key, api_key,
+// apiKey or token, in any case. It reads s without tabs and line breaks and percent-decoded until it no longer changes,
+// so a split or encoded label or name reads as itself. A copy of carbium.CheckEndpoint's, since the stream is its own
+// module.
+func carriesKey(s string) bool {
+	s = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(s)
+	for {
+		once := percentByte.ReplaceAllStringFunc(s, func(h string) string {
+			b, _ := strconv.ParseUint(h[1:], 16, 8)
+			return string([]byte{byte(b)})
+		})
+		if once == s {
+			return keyInURL.MatchString(s)
+		}
+		s = once
+	}
+}
 
 // Connect makes a Client for a service key (c_serv_…) with the grpc scope. It dials lazily, on the first call.
 func Connect(apiKey string, opts *Options) (*Client, error) {
@@ -100,7 +123,7 @@ func Connect(apiKey string, opts *Options) (*Client, error) {
 	if endpoint == "" {
 		endpoint = DefaultEndpoint
 	}
-	if strings.Contains(endpoint, "c_serv_") || strings.Contains(endpoint, "c_acct_") || regexp.MustCompile(`(?i)(api[-_]?key|token)=`).MatchString(endpoint) {
+	if carriesKey(endpoint) {
 		return nil, newError("request", codes.InvalidArgument, "put the key in the key argument, not in the endpoint", nil)
 	}
 	size := opts.MaxRecvMsgSize
@@ -373,8 +396,9 @@ type Handlers struct {
 	// OnUpdate gets every update except pings and pongs. It must not block: a reader that takes no frame for 10 s
 	// is cut.
 	OnUpdate func(*geyserpb.SubscribeUpdate)
-	// OnReseed runs after OUT_OF_RANGE, or when a resume cannot replay: reload state over RPC, then the stream
-	// subscribes again. lastSlot is nil when no slot was seen.
+	// OnReseed runs after OUT_OF_RANGE, or when a reconnect cannot resume (confirmed or finalized commitment, no slot
+	// seen yet, or a replay floor past the last slot or one that cannot be read): reload state over RPC, then the stream
+	// goes live. lastSlot is nil when no slot was seen.
 	OnReseed func(ctx context.Context, lastSlot *uint64)
 	// OnStatus sees each connect, retry, re-seed and stop.
 	OnStatus func(Status)
@@ -487,16 +511,18 @@ func (c *Client) SubscribeWithReconnect(ctx context.Context, f Filters, h Handle
 				break
 			}
 			req = withoutFromSlot(base)
+			// A stream that ended may have a gap (skill.md): resume from the last slot while the replay still holds it,
+			// else re-seed before going live: at confirmed or finalized, before any slot, or with a floor that cannot be read.
+			resumed := false
 			if canResume && lastSlot != nil {
-				if floor, err := c.SubscribeReplayInfo(ctx); err == nil {
-					if *lastSlot >= floor.GetFirstAvailable() {
-						from := *lastSlot
-						req.FromSlot = &from
-					} else {
-						status(Status{Type: "reseed", FromSlot: lastSlot})
-						reseed(lastSlot)
-					}
-				} // a failed read of the floor means: go live
+				if floor, err := c.SubscribeReplayInfo(ctx); err == nil && *lastSlot >= floor.GetFirstAvailable() {
+					from := *lastSlot
+					req.FromSlot, resumed = &from, true
+				}
+			}
+			if !resumed {
+				status(Status{Type: "reseed", FromSlot: lastSlot})
+				reseed(lastSlot)
 			}
 		}
 		status(Status{Type: "stopped"})

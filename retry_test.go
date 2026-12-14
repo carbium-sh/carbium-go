@@ -244,16 +244,27 @@ func TestCase13ANodeBehindTheAskedSlotWaitsForIt(t *testing.T) {
 	}
 }
 
-func TestCase14ATimeoutIsTriedTwiceAndKeepsItsCause(t *testing.T) {
+// skill.md: a network error or timeout with no response gets 4 attempts.
+func TestCase14ATimeoutIsANetworkErrorTriedFourTimesAndKeepsItsCause(t *testing.T) {
 	p := plant(t, reply{body: ok("1"), delay: 1500 * time.Millisecond})
 	c, _ := testClient(t, p, &Options{Timeout: 150 * time.Millisecond})
 	_, err := c.GetSlot(context.Background(), nil)
 	e := asError(t, err)
-	if len(p.seen()) != 2 || e.Kind != KindTransport || e.HTTPStatus != 0 || !e.Retryable {
+	if len(p.seen()) != 4 || e.Kind != KindTransport || e.HTTPStatus != 0 || !e.Retryable {
 		t.Fatalf("%d requests, %+v", len(p.seen()), e)
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("the cause is not the timeout: %v", errors.Unwrap(err))
+	}
+}
+
+// skill.md: 503 quote upstream not configured means no quote service is behind the endpoint: stop.
+func Test503QuoteUpstreamNotConfiguredIsSentOnce(t *testing.T) {
+	p := plant(t, reply{status: 503, body: rpcErr(-32011, "quote upstream not configured", "", nil)})
+	c, _ := testClient(t, p, nil)
+	_, err := c.GetSlot(context.Background(), nil)
+	if e := asError(t, err); len(p.seen()) != 1 || e.HTTPStatus != 503 {
+		t.Fatalf("%d requests, %+v", len(p.seen()), e)
 	}
 }
 
@@ -498,7 +509,7 @@ func TestCase19ABatchComesBackInTheOrderSent(t *testing.T) {
 	}
 }
 
-func TestCase21AKeyOfTheWrongKindOrInTheEndpointIsRefused(t *testing.T) {
+func TestCase21AKeyOfTheWrongKindOrAnUnservedSchemeIsRefused(t *testing.T) {
 	account := "c_acct_" + "Abc123Def456"
 	for _, tc := range []struct {
 		key, endpoint string
@@ -507,8 +518,6 @@ func TestCase21AKeyOfTheWrongKindOrInTheEndpointIsRefused(t *testing.T) {
 		{account, "", KindAuth},
 		{"not a key", "", KindAuth},
 		{testKey + "!", "", KindAuth},
-		{testKey, "https://services.carbium.sh/?api-key=" + testKey, KindRequest},
-		{testKey, "https://services.carbium.sh/" + testKey, KindRequest},
 		{testKey, "ftp://services.carbium.sh", KindRequest},
 	} {
 		_, err := NewClient(tc.key, &Options{Endpoint: tc.endpoint})

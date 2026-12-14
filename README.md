@@ -159,11 +159,14 @@ row says otherwise (a scan index behind: about 6 from 100 ms). `SendTransaction`
 unknown methods and every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns
 retries off; `MaxAttempts` lowers the attempt count. Each attempt times out after 100 s by default.
 
-Keys never appear in error messages, data, URLs or formatted output: `%v`, `%+v` and `%#v` of a client or an error
-show a placeholder. A key in an endpoint URL is refused. An http:// or ws:// endpoint is refused unless its host is
-loopback (localhost, 127.0.0.0/8 or [::1]), so a plain-http endpoint on a LAN host no longer works: use https or wss.
-The check reads the URL only. Where a request then goes is up to a proxy in your environment and the Transport of an
-`HTTPClient` you pass in; Go's default transport never sends a loopback request through a proxy.
+Keys never appear in error messages, data, URLs or formatted output: `%v`, `%+v` and `%#v` of a client or an error show
+a placeholder. An endpoint or URL that carries a key or a token is refused, in any spelling: a key label (`c_serv_`,
+`c_acct_`, `whsec_`) anywhere in it, the subprotocol form `api-key.<key>`, or a parameter whose name is or ends in
+`api-key`, `api_key`, `apiKey` or `token` (such as `x-api-key` or `access_token`), in any case, also percent-encoded or
+split by a tab or line break. An http:// or ws:// endpoint is refused unless its host is loopback (localhost,
+127.0.0.0/8 or [::1]), so a plain-http endpoint on a LAN host no longer works: use https or wss. The check reads the URL
+only. Where a request then goes is up to a proxy in your environment and the Transport of an `HTTPClient` you pass in;
+Go's default transport never sends a loopback request through a proxy.
 
 ## WebSocket subscriptions
 
@@ -219,12 +222,13 @@ live.Close()
 
 `SubscribeWithReconnect` puts the whole filter set in the first message (a filter change needs a new stream), pings
 every 10 s, retries with the published waits, re-seeds through `OnReseed` on `OUT_OF_RANGE`, and resumes from the last
-slot when the retained floor allows. A replay can start one slot before `from_slot` and overlap what you already have:
-dedupe transactions on `(slot, signature)` and accounts on `(pubkey, slot, writeVersion)`.
-Fields the service refuses (`token_accounts`, cuckoo filters, `include_update_parent`) are caught before any call.
-The seven unary calls (`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashValid`, `GetVersion`, `Ping`,
-`SubscribeReplayInfo`) are on the same client. The `geyserpb` types are generated from the upstream Yellowstone protos
-(Apache-2.0, see `stream/NOTICE`).
+slot when the retained floor allows; when it cannot resume (confirmed or finalized commitment, no slot seen yet, or a
+floor past the last slot or one that cannot be read), it re-seeds through `OnReseed` before it goes live. A replay can
+start one slot before `from_slot` and overlap what you already have: dedupe transactions on `(slot, signature)` and
+accounts on `(pubkey, slot, writeVersion)`. Fields the service refuses (`token_accounts`, cuckoo filters,
+`include_update_parent`) are caught before any call. The seven unary calls (`GetSlot`, `GetBlockHeight`,
+`GetLatestBlockhash`, `IsBlockhashValid`, `GetVersion`, `Ping`, `SubscribeReplayInfo`) are on the same client. The
+`geyserpb` types are generated from the upstream Yellowstone protos (Apache-2.0, see `stream/NOTICE`).
 
 ## Webhooks
 
