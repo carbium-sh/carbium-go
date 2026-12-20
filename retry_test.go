@@ -209,26 +209,27 @@ func TestCase11VersionOneTransactionsAreAskedForUnlessTheCallerChose(t *testing.
 	}
 }
 
-func TestCase12AScanIndexBehindIsTriedSixTimesAndTheCallerCanOnlyLowerThat(t *testing.T) {
+// rpc.md: a scan index behind (429 -32010) carries Retry-After and gets at most 4 attempts, as every 429.
+func TestCase12AScanIndexBehindIsTriedAtMostFourTimesAndTheCallerCanOnlyLowerThat(t *testing.T) {
 	row := reply{status: 429, body: rpcErr(-32010, "scan index temporarily unavailable, retry", "CHOT_INDEX_UNAVAILABLE", map[string]any{"retryable": true}), header: map[string]string{"Retry-After-Ms": "100"}}
 	p := plant(t, row)
 	c, w := testClient(t, p, nil)
 	_, err := c.GetProgramAccounts(context.Background(), "p", nil)
-	if e := asError(t, err); e.Kind != KindRateLimit || len(p.seen()) != 6 {
+	if e := asError(t, err); e.Kind != KindRateLimit || len(p.seen()) != 4 {
 		t.Fatalf("%d requests, %+v", len(p.seen()), e)
 	}
-	if !sameWaits(w.list(), ms(100), ms(200), ms(400), ms(800), ms(1600)) {
+	if !sameWaits(w.list(), ms(250), ms(500), ms(1000)) {
 		t.Fatalf("waits %v", w.list())
 	}
 	c2, _ := testClient(t, p, &Options{MaxAttempts: 2})
 	_, _ = c2.GetProgramAccounts(context.Background(), "p", nil)
-	if n := len(p.seen()); n != 8 {
-		t.Fatalf("%d requests in all, want 6 + 2", n)
+	if n := len(p.seen()); n != 6 {
+		t.Fatalf("%d requests in all, want 4 + 2", n)
 	}
 	c3, _ := testClient(t, p, &Options{MaxAttempts: 9})
 	_, _ = c3.GetProgramAccounts(context.Background(), "p", nil)
-	if n := len(p.seen()); n != 14 {
-		t.Fatalf("%d requests in all, want 6 + 2 + 6: MaxAttempts must not raise a row's count", n)
+	if n := len(p.seen()); n != 10 {
+		t.Fatalf("%d requests in all, want 4 + 2 + 4: MaxAttempts must not raise a row's count", n)
 	}
 }
 
@@ -258,13 +259,72 @@ func TestCase14ATimeoutIsANetworkErrorTriedFourTimesAndKeepsItsCause(t *testing.
 	}
 }
 
-// skill.md: 503 quote upstream not configured means no quote service is behind the endpoint: stop.
-func Test503QuoteUpstreamNotConfiguredIsSentOnce(t *testing.T) {
-	p := plant(t, reply{status: 503, body: rpcErr(-32011, "quote upstream not configured", "", nil)})
+// quote.md: the three 503 not-configured answers mean no quote service is behind the endpoint: stop. Another quote
+// upstream 503 is momentary and retried.
+func Test503NotConfiguredIsSentOnceAndAnotherQuoteUpstream503IsRetried(t *testing.T) {
+	for _, msg := range []string{"quote upstream not configured", "swap upstream not configured", "quote plane upstream not configured"} {
+		p := plant(t, reply{status: 503, body: rpcErr(-32011, msg, "", nil)})
+		c, _ := testClient(t, p, nil)
+		_, err := c.GetSlot(context.Background(), nil)
+		if e := asError(t, err); len(p.seen()) != 1 || e.HTTPStatus != 503 {
+			t.Fatalf("%s: %d requests, %+v", msg, len(p.seen()), e)
+		}
+	}
+	p := plant(t, reply{status: 503, body: rpcErr(-32011, "quote upstream stale", "", nil)}, reply{body: ok("1")})
 	c, _ := testClient(t, p, nil)
-	_, err := c.GetSlot(context.Background(), nil)
-	if e := asError(t, err); len(p.seen()) != 1 || e.HTTPStatus != 503 {
-		t.Fatalf("%d requests, %+v", len(p.seen()), e)
+	if slot, err := c.GetSlot(context.Background(), nil); err != nil || slot != 1 || len(p.seen()) != 2 {
+		t.Fatalf("%v %v after %d requests", slot, err, len(p.seen()))
+	}
+}
+
+// das.md: 503 compat verbs not initialised and 200 -32603 Internal error or das upstream refused the request get at most
+// 4 attempts; another -32603 is final.
+func TestTheGuidesAtMostFourRowsAreTriedFourTimes(t *testing.T) {
+	for _, r := range []reply{
+		{status: 503, body: rpcErr(-32011, "compat verbs not initialised", "", nil)},
+		{body: rpcErr(-32603, "Internal error", "", nil)},
+		{body: rpcErr(-32603, "das upstream refused the request", "", nil)},
+	} {
+		p := plant(t, r)
+		c, _ := testClient(t, p, nil)
+		_, err := c.GetSlot(context.Background(), nil)
+		if e := asError(t, err); len(p.seen()) != 4 || !e.Retryable {
+			t.Fatalf("%s: %d requests, %+v", r.body, len(p.seen()), e)
+		}
+	}
+	p := plant(t, reply{body: rpcErr(-32603, "boom", "", nil)})
+	c, _ := testClient(t, p, nil)
+	_, _ = c.GetSlot(context.Background(), nil)
+	if n := len(p.seen()); n != 1 {
+		t.Fatalf("%d requests, want 1", n)
+	}
+}
+
+// rpc.md: 503 upstream RPC unavailable waits its Retry-After, then the standard backoff (it climbed 2, 4, 8 s).
+func TestUpstreamRPCUnavailableWaitsItsRetryAfterThenTheStandardBackoff(t *testing.T) {
+	unavailable := rpcErr(-32011, "upstream RPC unavailable, retry later", "", nil)
+	p := plant(t, reply{status: 503, body: unavailable, header: map[string]string{"Retry-After": "2"}}, reply{status: 503, body: unavailable}, reply{body: ok("7")})
+	c, w := testClient(t, p, nil)
+	if slot, err := c.GetSlot(context.Background(), nil); err != nil || slot != 7 || len(p.seen()) != 3 {
+		t.Fatalf("%v %v after %d requests", slot, err, len(p.seen()))
+	}
+	if !sameWaits(w.list(), 2*time.Second, ms(500)) {
+		t.Fatalf("waits %v, want [2s 500ms]", w.list())
+	}
+}
+
+// skill.md: retry a 5xx on a read; a send is never sent twice.
+func TestA500OnAReadIsRetriedAndOnASendIsNot(t *testing.T) {
+	p := plant(t, reply{status: 500, body: rpcErr(-32603, "Internal error", "", nil)}, reply{body: ok("5")})
+	c, _ := testClient(t, p, nil)
+	if slot, err := c.GetSlot(context.Background(), nil); err != nil || slot != 5 || len(p.seen()) != 2 {
+		t.Fatalf("%v %v after %d requests", slot, err, len(p.seen()))
+	}
+	p2 := plant(t, reply{status: 500, body: rpcErr(-32603, "Internal error", "", nil)})
+	c2, _ := testClient(t, p2, nil)
+	_, err := c2.SendTransaction(context.Background(), "AQ==", nil)
+	if e := asError(t, err); len(p2.seen()) != 1 || e.HTTPStatus != 500 {
+		t.Fatalf("%d requests, %+v", len(p2.seen()), e)
 	}
 }
 
@@ -557,13 +617,16 @@ func TestDecideRetryRows(t *testing.T) {
 		{retryContext{method: "sendTransaction", httpStatus: 503}, nil},
 		{retryContext{method: "getSlot"}, standardPlan},
 		{retryContext{method: "getSlot", httpStatus: 503, data: data(`{"retryable":false}`)}, nil},
-		{retryContext{method: "getSlot", httpStatus: 429, code: -32010, hasCode: true}, &retryPlan{base: ms(100), cap: 5 * time.Second, maxAttempts: 6}},
+		{retryContext{method: "getSlot", httpStatus: 429, code: -32010, hasCode: true}, standardPlan},
+		{retryContext{method: "getSlot", httpStatus: 500}, standardPlan},
 		{retryContext{method: "getSlot", httpStatus: 429, code: -32005, hasCode: true}, standardPlan},
 		{retryContext{method: "getSlot", httpStatus: 425}, &retryPlan{maxAttempts: 2}},
 		{retryContext{method: "getSlot", httpStatus: 502, message: "response too large"}, nil},
 		{retryContext{method: "getSlot", httpStatus: 502}, standardPlan},
-		{retryContext{method: "getSlot", httpStatus: 503, message: "upstream RPC unavailable: x"}, &retryPlan{base: 2 * time.Second, cap: 8 * time.Second, maxAttempts: 4}},
-		{retryContext{method: "getSlot", httpStatus: 503, message: "compat verbs not initialised"}, withAttempts(standardPlan, 3)},
+		{retryContext{method: "getSlot", httpStatus: 503, message: "upstream RPC unavailable: x"}, standardPlan},
+		{retryContext{method: "getSlot", httpStatus: 503, message: "compat verbs not initialised"}, standardPlan},
+		{retryContext{method: "getSlot", httpStatus: 503, message: "swap upstream not configured"}, nil},
+		{retryContext{method: "getSlot", httpStatus: 503, message: "quote plane upstream not configured"}, nil},
 		{retryContext{method: "getSlot", httpStatus: 504, message: "upstream_slow scan"}, nil},
 		{retryContext{method: "getSlot", httpStatus: 504}, withAttempts(standardPlan, 2)},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32005, hasCode: true, data: data(`{"reason":"X"}`)}, nil},
@@ -575,7 +638,7 @@ func TestDecideRetryRows(t *testing.T) {
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32014, hasCode: true}, &retryPlan{base: time.Second, cap: time.Second, maxAttempts: 4}},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32024, hasCode: true}, standardPlan},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32011, hasCode: true, message: "das upstream timed out"}, standardPlan},
-		{retryContext{method: "getSlot", httpStatus: 200, code: -32603, hasCode: true, message: "Internal error"}, withAttempts(standardPlan, 2)},
+		{retryContext{method: "getSlot", httpStatus: 200, code: -32603, hasCode: true, message: "Internal error"}, standardPlan},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32603, hasCode: true, message: "Internal error: more"}, nil},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32010, hasCode: true, message: "the peer refused the copy"}, &retryPlan{base: 20 * time.Second, cap: 20 * time.Second, maxAttempts: 2}},
 		{retryContext{method: "getSlot", httpStatus: 401}, nil},

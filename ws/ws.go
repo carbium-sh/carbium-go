@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/http"
 	"regexp"
@@ -66,7 +67,9 @@ type Options struct {
 	// OnReseed runs after every reconnect, once every live subscription is bound again. Gap is true after close
 	// 1012 stream_gap_reseed_required. Read again what you may have missed.
 	OnReseed func(last CloseInfo, gap bool)
-	// OnFatal runs once when the socket gives up: a key refusal, a second credits_exhausted, a refused handshake.
+	// OnFatal runs once when the socket gives up: a key refusal, a second credits_exhausted, a refused handshake. A first
+	// handshake refused because the plan term ended is not one: the account moves to Free within about a minute, so the
+	// socket waits a minute and tries once more.
 	// The same error also comes back from Ready of every subscription still waiting, so a caller that prints in both
 	// prints it twice.
 	OnFatal func(*carbium.Error)
@@ -105,6 +108,7 @@ type Socket struct {
 	creditsPendingCloses             int
 	gap                              bool // a 1012 stream_gap_reseed_required close, kept across failed handshakes until OnReseed has it
 	creditsExhaustedOnce, everOpened bool
+	termEndedOnce                    bool // a first handshake refused because the plan term ended has waited once
 
 	// Swappable for tests.
 	sleep    func(context.Context, time.Duration) error
@@ -448,7 +452,9 @@ func (s *Socket) run() {
 					}
 				}
 			}
-			if status == 401 || status == 403 {
+			if status == 401 && s.firstTermEnded(resp) {
+				retryAfter = termEndedWait
+			} else if status == 401 || status == 403 {
 				msg := "websocket handshake refused: unknown, suspended or revoked key, or no websocket scope"
 				if status == 403 {
 					msg = "websocket handshake refused: address not allowed or no websocket scope"
@@ -542,6 +548,29 @@ func (s *Socket) idleIfEmpty() bool {
 		s.setState(StateIdle, CloseInfo{})
 	}
 	return empty
+}
+
+// termEnded is the handshake refusal of a key whose paid term ended, before the account moved to Free (the guide's
+// handshake refusals): the account moves to Free within about a minute and the key works then.
+const termEnded = "api key suspended: the plan term ended; renew on the dashboard"
+
+// termEndedWait is how long a first term-ended refusal waits before the one more try.
+const termEndedWait = time.Minute
+
+// firstTermEnded reports whether a refused 401 handshake says the plan term ended and no such refusal has waited yet,
+// and marks it as waited.
+func (s *Socket) firstTermEnded(resp *http.Response) bool {
+	if resp.Body == nil {
+		return false
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.termEndedOnce || !strings.Contains(string(body), termEnded) {
+		return false
+	}
+	s.termEndedOnce = true
+	return true
 }
 
 func (s *Socket) afterClose(info CloseInfo, opened bool, status int, retryAfter time.Duration) bool {

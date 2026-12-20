@@ -38,6 +38,7 @@ type fake struct {
 	pings     []int32
 	floor     uint64
 	floorErr  error
+	noFloor   bool // answer SubscribeReplayInfo with no first_available: nothing is retained
 	subscribe int
 	script    []func(s grpc.ServerStream) error
 }
@@ -95,6 +96,9 @@ func start(t *testing.T, f *fake, extra ...grpc.DialOption) *Client {
 				defer f.mu.Unlock()
 				if f.floorErr != nil {
 					return nil, f.floorErr
+				}
+				if f.noFloor {
+					return &geyserpb.SubscribeReplayInfoResponse{}, nil
 				}
 				return &geyserpb.SubscribeReplayInfoResponse{FirstAvailable: proto.Uint64(f.floor)}, nil
 			}),
@@ -688,8 +692,9 @@ func TestNilFilterValuesAreRefusedOrReadSafely(t *testing.T) {
 	}
 }
 
-// skill.md: a stream that ended may have a gap. At confirmed or finalized commitment, before any slot, or with a replay
-// floor that cannot be read, nothing can be resumed: the caller re-seeds before it goes live (it went live over the gap).
+// skill.md: a stream that ended may have a gap. At confirmed or finalized commitment, before any slot, with a replay
+// floor that cannot be read, or with no floor at all (stream.md: nothing is retained to replay; it read the floor as slot
+// 0 and resumed), nothing can be resumed: the caller re-seeds before it goes live (it went live over the gap).
 func TestAReconnectThatCannotResumeReseedsBeforeGoingLive(t *testing.T) {
 	confirmed, finalized := geyserpb.CommitmentLevel_CONFIRMED, geyserpb.CommitmentLevel_FINALIZED
 	withSlot := func(s grpc.ServerStream) error { send(s, slotUpdate(9)); return status.Error(codes.Unavailable, "x") }
@@ -699,15 +704,17 @@ func TestAReconnectThatCannotResumeReseedsBeforeGoingLive(t *testing.T) {
 		level      *geyserpb.CommitmentLevel
 		first      func(grpc.ServerStream) error
 		failReplay bool
+		noFloor    bool
 		reseed     *uint64
 		unary      int
 	}{
-		{"confirmed", &confirmed, withSlot, false, proto.Uint64(9), 0},
-		{"finalized", &finalized, withSlot, false, proto.Uint64(9), 0},
-		{"before any slot", nil, noSlot, false, nil, 0},
-		{"floor unreadable", nil, withSlot, true, proto.Uint64(9), 1},
+		{"confirmed", &confirmed, withSlot, false, false, proto.Uint64(9), 0},
+		{"finalized", &finalized, withSlot, false, false, proto.Uint64(9), 0},
+		{"before any slot", nil, noSlot, false, false, nil, 0},
+		{"floor unreadable", nil, withSlot, true, false, proto.Uint64(9), 1},
+		{"no floor at all", nil, withSlot, false, true, proto.Uint64(9), 1},
 	} {
-		f := &fake{script: []func(grpc.ServerStream) error{tc.first, nil}}
+		f := &fake{script: []func(grpc.ServerStream) error{tc.first, nil}, noFloor: tc.noFloor}
 		if tc.failReplay {
 			f.floorErr = status.Error(codes.Unavailable, "cfan downstream unavailable")
 		}

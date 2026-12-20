@@ -220,11 +220,11 @@ func TestErrorsCarryTheCodeTheWaitAndTheText(t *testing.T) {
 	}
 	_, err = c.Account.Balance(ctx)
 	var e *carbium.Error
-	if !errors.As(err, &e) || e.Kind != carbium.KindAccount || e.HTTPStatus != 429 || e.ErrorCode != "rate_limited" || e.RetryAfter.Seconds() != 37 || e.RequestID != "rid-2" || e.Retryable {
+	if !errors.As(err, &e) || e.Kind != carbium.KindAccount || e.HTTPStatus != 429 || e.ErrorCode != "rate_limited" || e.RetryAfter.Seconds() != 37 || e.RequestID != "rid-2" || !e.Retryable {
 		t.Fatalf("%+v", err)
 	}
 	_, err = c.Keys.Create(ctx, KeysCreateReq{Name: carbium.Ptr("x")})
-	if !errors.As(err, &e) || e.HTTPStatus != 415 || !strings.Contains(e.Message, "Content-Type") {
+	if !errors.As(err, &e) || e.HTTPStatus != 415 || e.Retryable || !strings.Contains(e.Message, "Content-Type") {
 		t.Fatalf("%+v", err)
 	}
 	r, err := c.Webhooks.Test(ctx, 7)
@@ -253,6 +253,26 @@ func mustJSON(t *testing.T, v any) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// account.md: a 429 with Retry-After is retryable (back off, then retry); one with no retry hint, the sign-up
+// registration cap, is not retried sooner. The client itself never retries.
+func TestA429WithNoRetryHintIsNotRetryableAndOneWithRetryAfterIs(t *testing.T) {
+	s := serve(t,
+		answer{status: 429, body: `{"error":"rate_limited","message":"registration cap (ip)"}`},
+		answer{status: 429, body: `{"error":"rate_limited","message":"too many calls"}`, header: map[string]string{"Retry-After": "5"}},
+	)
+	c, err := New(acctKey, &Options{BaseURL: s.srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e *carbium.Error
+	if _, err = c.Account.Balance(context.Background()); !errors.As(err, &e) || e.HTTPStatus != 429 || e.Retryable || e.RetryAfter != 0 {
+		t.Fatalf("%+v", err)
+	}
+	if _, err = c.Account.Balance(context.Background()); !errors.As(err, &e) || e.HTTPStatus != 429 || !e.Retryable || e.RetryAfter.Seconds() != 5 {
+		t.Fatalf("%+v", err)
+	}
 }
 
 func TestAServiceKeyIsRefused(t *testing.T) {

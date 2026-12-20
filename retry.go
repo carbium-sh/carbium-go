@@ -35,6 +35,9 @@ func withAttempts(p *retryPlan, n int) *retryPlan {
 
 var internalError = regexp.MustCompile(`^(Internal error|das upstream refused the request|upstream internal error)$`)
 
+// notConfigured are the 503s that say no quote service stands behind the endpoint (quote, swap, prices and health).
+var notConfigured = []string{"quote upstream not configured", "swap upstream not configured", "quote plane upstream not configured"}
+
 // decideRetry is the published retry table as one pure function: the plan for a failed attempt, or nil when it
 // must not be sent again. Rows are tried in order.
 func decideRetry(rc retryContext) *retryPlan {
@@ -49,11 +52,8 @@ func decideRetry(rc retryContext) *retryPlan {
 	}
 	msg := rc.message
 	switch rc.httpStatus {
-	case 429:
-		if rc.hasCode && rc.code == -32010 {
-			return &retryPlan{base: 100 * time.Millisecond, cap: 5 * time.Second, maxAttempts: 6} // a scan index behind
-		}
-		return standardPlan
+	case 429, 500:
+		return standardPlan // a 429, a scan index behind (-32010) too, and a 5xx on a read: 4 attempts
 	case 425:
 		return &retryPlan{maxAttempts: 2} // early data refused: nothing was forwarded
 	case 502:
@@ -62,14 +62,10 @@ func decideRetry(rc retryContext) *retryPlan {
 		}
 		return standardPlan
 	case 503:
-		if strings.HasPrefix(msg, "upstream RPC unavailable") {
-			return &retryPlan{base: 2 * time.Second, cap: 8 * time.Second, maxAttempts: 4}
-		}
-		if msg == "compat verbs not initialised" {
-			return withAttempts(standardPlan, 3)
-		}
-		if strings.HasPrefix(msg, "quote upstream not configured") {
-			return nil // no quote service behind this endpoint: stop (skill.md)
+		for _, stop := range notConfigured {
+			if strings.HasPrefix(msg, stop) {
+				return nil // no quote service behind this endpoint: stop (skill.md)
+			}
 		}
 		return standardPlan
 	case 504:
@@ -113,7 +109,7 @@ func decideRetry(rc retryContext) *retryPlan {
 			return nil
 		case -32603:
 			if internalError.MatchString(msg) {
-				return withAttempts(standardPlan, 2)
+				return standardPlan
 			}
 			return nil
 		case -32010:

@@ -17,7 +17,7 @@ import (
 )
 
 // Version is this module's version, sent in the solana-client header.
-const Version = "0.2.2"
+const Version = "0.2.3"
 
 // DefaultEndpoint is where the client sends calls unless Options.Endpoint says otherwise.
 const DefaultEndpoint = "https://services.carbium.sh"
@@ -47,7 +47,7 @@ type Options struct {
 	// Timeout bounds each attempt. Default 100 s, above the service's own 95 s gateway deadline.
 	Timeout time.Duration
 	// MaxAttempts caps the calls made for one request, the first included. 0 keeps each retry rule's own count
-	// (4 for most, 6 for a scan index behind); 1 turns retries off. It can only lower a rule's count.
+	// (4 for most); 1 turns retries off. It can only lower a rule's count.
 	MaxAttempts int
 	// MaxHint is the longest server wait hint the client waits for; a longer one is returned at once in
 	// Error.RetryAfter. Default 30 s.

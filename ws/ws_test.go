@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,7 +40,8 @@ type fake struct {
 	urls    []string
 	got     []wsRequest
 	nextSub uint64
-	refuse  int // answer the handshake with this status
+	refuse  int    // answer the handshake with this status
+	refusal string // and this body ("refused" when empty)
 	script  []func(c *websocket.Conn, f *fake)
 	tcp     []*corkConn // each connection's socket, in order
 }
@@ -98,10 +100,10 @@ func newFake(t *testing.T, script ...func(c *websocket.Conn, f *fake)) *fake {
 		n := f.conns
 		f.hs = append(f.hs, r.Header.Clone())
 		f.urls = append(f.urls, r.URL.String())
-		refuse := f.refuse
+		refuse, refusal := f.refuse, f.refusal
 		f.mu.Unlock()
 		if refuse != 0 {
-			http.Error(w, "refused", refuse)
+			http.Error(w, cmp.Or(refusal, "refused"), refuse)
 			return
 		}
 		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{"carbium"}})
@@ -444,6 +446,25 @@ func TestARefusedHandshakeIsFatalAtOnce(t *testing.T) {
 	}
 	if _, err := sub.Ready(context.Background()); err == nil {
 		t.Fatal("the pending subscription must be refused")
+	}
+}
+
+func TestAFirstHandshakeRefusedBecauseThePlanTermEndedWaitsAMinuteAndTriesOnceMoreASecondIsFatal(t *testing.T) {
+	// websocket.md: after "the plan term ended" the account moves to Free within about a minute and the key works then;
+	// every other key refusal stays final.
+	f := newFake(t)
+	f.refuse = 401
+	f.refusal = `{"jsonrpc":"2.0","error":{"code":-32001,"message":"api key suspended: the plan term ended; renew on the dashboard"}}`
+	s, h := socket(t, f, nil)
+	if _, err := s.SlotSubscribe(func(SlotInfo) {}); err != nil {
+		t.Fatal(err)
+	}
+	e := wait(t, h.fatal, "fatal")
+	if e.Kind != carbium.KindAuth || e.HTTPStatus != 401 || f.connections() != 2 {
+		t.Fatalf("%+v after %d handshakes, want fatal on the second", e, f.connections())
+	}
+	if w := h.waits(); len(w) != 1 || w[0] != time.Minute {
+		t.Fatalf("waits %v, want [1m0s]", w)
 	}
 }
 

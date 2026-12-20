@@ -151,13 +151,15 @@ Every failure is a `*carbium.Error`; check it with `errors.As`.
 | `Data` | `error.data` as served |
 
 The retry policy is the one published in skill.md and applies to every HTTP call on services.carbium.sh: wait the
-larger of the server's hint (`retry-after-ms`, else `retryAfterMs` in the error's data, else `Retry-After`) and 250 ms
-doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint over `MaxHint` (30 s by default)
-is not waited for: the error comes back at once with it in `RetryAfter`; at most 4 attempts unless the published
-row says otherwise (a scan index behind: about 6 from 100 ms). `SendTransaction`, 401, 402 (credits exhausted),
-403, bad params (apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried),
-unknown methods and every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns
-retries off; `MaxAttempts` lowers the attempt count. Each attempt times out after 100 s by default.
+larger of the server's hint (`retry-after-ms`, else `retryAfterMs` in the error's data, else `Retry-After`) and 250
+ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint over `MaxHint` (30 s by default) is
+not waited for: the error comes back at once with it in `RetryAfter`; at most 4 attempts unless the published row
+says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s
+that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not
+configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits exhausted), 403, bad params
+(apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and
+every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
+lowers the attempt count. Each attempt times out after 100 s by default.
 
 Keys never appear in error messages, data, URLs or formatted output: `%v`, `%+v` and `%#v` of a client or an error show
 a placeholder. An endpoint or URL that carries a key or a token is refused, in any spelling: a key label (`c_serv_`,
@@ -182,15 +184,16 @@ err = sub.Unsubscribe(ctx)
 
 All nine served subscriptions have a method (`AccountSubscribe`, `ProgramSubscribe`, `LogsSubscribe`,
 `SignatureSubscribe`, `SlotSubscribe`, `RootSubscribe`, `SlotsUpdatesSubscribe`, `BlockSubscribe`, `PriceSubscribe`).
-`PriceSubscribe` pushes the prices table as it changes (it needs the quote module, a quote plan with price streams and a
-key with the QUOTE scope, -32001 otherwise): first the table, or the 1 to 1,000 mints you name (nil for all of it), with
-its header, then the changed rows only; about once a minute a notification carries the header again, and after a
-reconnect the stream starts again with a snapshot that replaces your table. The socket
-follows the server's close codes: it reconnects and binds every live subscription again after 1013, 1012, 1001 and
-network drops, reconnects once after 1008 `credits_exhausted`, and stops with `OnFatal` on a key refusal. Nothing is
-replayed by the server after a disconnect: `OnReseed` runs after every reconnect so you read again what you may have
-missed (`gap` is true after `stream_gap_reseed_required`). `SignatureSubscribe` fires once; after a reconnect, check
-`GetSignatureStatuses`. Callbacks run on the socket's reader and must not block.
+`PriceSubscribe` pushes the prices table as it changes (it needs the quote module, a quote plan with price streams
+and a key with the QUOTE scope, -32001 otherwise): first the table, or the 1 to 1,000 mints you name (nil for all of
+it), with its header, then the changed rows only; about once a minute a notification carries the header again, and
+after a reconnect the stream starts again with a snapshot that replaces your table. The socket follows the server's
+close codes: it reconnects and binds every live subscription again after 1013, 1012, 1001 and network drops,
+reconnects once after 1008 `credits_exhausted`, and stops with `OnFatal` on a key refusal, except a first handshake
+refused because the plan term ended: the account moves to Free within about a minute, so it waits a minute and tries
+once more. Nothing is replayed by the server after a disconnect: `OnReseed` runs after every reconnect so you read
+again what you may have missed (`gap` is true after `stream_gap_reseed_required`). `SignatureSubscribe` fires once;
+after a reconnect, check `GetSignatureStatuses`. Callbacks run on the socket's reader and must not block.
 
 The key travels in the `x-api-key` handshake header by default; `Carrier: "subprotocol"` sends it in
 `Sec-WebSocket-Protocol` instead, the form browsers need. `Unsubscribe` returns before its frame is necessarily
@@ -221,14 +224,15 @@ live.Close()
 ```
 
 `SubscribeWithReconnect` puts the whole filter set in the first message (a filter change needs a new stream), pings
-every 10 s, retries with the published waits, re-seeds through `OnReseed` on `OUT_OF_RANGE`, and resumes from the last
-slot when the retained floor allows; when it cannot resume (confirmed or finalized commitment, no slot seen yet, or a
-floor past the last slot or one that cannot be read), it re-seeds through `OnReseed` before it goes live. A replay can
-start one slot before `from_slot` and overlap what you already have: dedupe transactions on `(slot, signature)` and
-accounts on `(pubkey, slot, writeVersion)`. Fields the service refuses (`token_accounts`, cuckoo filters,
-`include_update_parent`) are caught before any call. The seven unary calls (`GetSlot`, `GetBlockHeight`,
-`GetLatestBlockhash`, `IsBlockhashValid`, `GetVersion`, `Ping`, `SubscribeReplayInfo`) are on the same client. The
-`geyserpb` types are generated from the upstream Yellowstone protos (Apache-2.0, see `stream/NOTICE`).
+every 10 s, retries with the published waits, re-seeds through `OnReseed` on `OUT_OF_RANGE`, and resumes from the
+last slot when the retained floor allows; when it cannot resume (confirmed or finalized commitment, no slot seen yet,
+a floor past the last slot or one that cannot be read, or no floor at all: nothing retained to replay), it re-seeds
+through `OnReseed` before it goes live. A replay can start one slot before `from_slot` and overlap what you already
+have: dedupe transactions on `(slot, signature)` and accounts on `(pubkey, slot, writeVersion)`. Fields the service
+refuses (`token_accounts`, cuckoo filters, `include_update_parent`) are caught before any call. The seven unary calls
+(`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashValid`, `GetVersion`, `Ping`, `SubscribeReplayInfo`)
+are on the same client. The `geyserpb` types are generated from the upstream Yellowstone protos (Apache-2.0, see
+`stream/NOTICE`).
 
 ## Webhooks
 

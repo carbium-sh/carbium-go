@@ -4,7 +4,8 @@
 // package-level functions are the sign-in steps, which need no credential.
 //
 // No call costs credits. The account API allows 600 calls per 10 minutes per key. Nothing here is retried, because
-// creates are not safe to repeat: a 429 comes back with Error.RetryAfter set. Payments, plan changes and closing the
+// creates are not safe to repeat: a 503, or a 429 with its Retry-After in Error.RetryAfter, comes back Retryable (back
+// off, then retry); a 429 with no retry hint, such as the sign-up registration cap, does not. Payments, plan changes and closing the
 // account stay on the dashboard. Nothing here holds a private key: a wallet sign-in passes the signature the user's
 // own wallet made.
 package account
@@ -148,12 +149,13 @@ func accountError(a *httpx.Answer, method string) error {
 	if msg == "" {
 		msg = fmt.Sprintf("HTTP %d", a.Status)
 	}
-	in := carbium.ErrorInit{Kind: carbium.KindAccount, Method: method, HTTPStatus: a.Status, ErrorCode: code, Message: msg, Retryable: a.Status == http.StatusServiceUnavailable,
-		RequestID: a.Header.Get("X-Request-Id")}
+	hint, hinted := carbium.RetryAfterHeader(a.Header)
+	in := carbium.ErrorInit{Kind: carbium.KindAccount, Method: method, HTTPStatus: a.Status, ErrorCode: code, Message: msg, RequestID: a.Header.Get("X-Request-Id"),
+		Retryable: a.Status == http.StatusServiceUnavailable || a.Status == http.StatusTooManyRequests && hinted}
 	if obj != nil {
 		in.Data = a.Body
 	}
-	if hint, ok := carbium.RetryAfterHeader(a.Header); ok {
+	if hinted {
 		in.RetryAfter = hint
 	}
 	return carbium.NewError(in)

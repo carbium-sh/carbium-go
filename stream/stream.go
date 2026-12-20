@@ -397,8 +397,8 @@ type Handlers struct {
 	// is cut.
 	OnUpdate func(*geyserpb.SubscribeUpdate)
 	// OnReseed runs after OUT_OF_RANGE, or when a reconnect cannot resume (confirmed or finalized commitment, no slot
-	// seen yet, or a replay floor past the last slot or one that cannot be read): reload state over RPC, then the stream
-	// goes live. lastSlot is nil when no slot was seen.
+	// seen yet, a replay floor past the last slot or one that cannot be read, or no floor at all): reload state over
+	// RPC, then the stream goes live. lastSlot is nil when no slot was seen.
 	OnReseed func(ctx context.Context, lastSlot *uint64)
 	// OnStatus sees each connect, retry, re-seed and stop.
 	OnStatus func(Status)
@@ -453,7 +453,7 @@ func slotOf(u *geyserpb.SubscribeUpdate) (uint64, bool) {
 // OUT_OF_RANGE re-seeds and subscribes again at once, anything else waits max(table, backoff) plus up to 1 s of
 // jitter, the backoff doubling from 2 s to 30 s and resetting after data. After the wait, at processed commitment
 // and with a slot seen, it reads SubscribeReplayInfo and resumes from the last slot when the floor allows, else
-// re-seeds. It pings inside the stream every 10 s with at most one ping unanswered.
+// re-seeds (an answer with no first_available retains nothing to replay). It pings inside the stream every 10 s with at most one ping unanswered.
 func (c *Client) SubscribeWithReconnect(ctx context.Context, f Filters, h Handlers) (*Reconnecting, error) {
 	base, err := BuildRequest(f)
 	if err != nil {
@@ -512,10 +512,11 @@ func (c *Client) SubscribeWithReconnect(ctx context.Context, f Filters, h Handle
 			}
 			req = withoutFromSlot(base)
 			// A stream that ended may have a gap (skill.md): resume from the last slot while the replay still holds it,
-			// else re-seed before going live: at confirmed or finalized, before any slot, or with a floor that cannot be read.
+			// else re-seed before going live: at confirmed or finalized, before any slot, with a floor that cannot be read,
+			// or with none (an answer with no first_available: nothing is retained to replay).
 			resumed := false
 			if canResume && lastSlot != nil {
-				if floor, err := c.SubscribeReplayInfo(ctx); err == nil && *lastSlot >= floor.GetFirstAvailable() {
+				if floor, err := c.SubscribeReplayInfo(ctx); err == nil && floor.FirstAvailable != nil && *lastSlot >= *floor.FirstAvailable {
 					from := *lastSlot
 					req.FromSlot, resumed = &from, true
 				}
