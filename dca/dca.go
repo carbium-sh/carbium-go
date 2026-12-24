@@ -125,12 +125,14 @@ type OpenRequest struct {
 	StartAt *int64 `json:"startAt,omitempty"`
 	// Index is 0 to 255, for several positions on one pair.
 	Index *uint8 `json:"index,omitempty"`
-	// MinOutE6 is a floor on the output per 1e6 of input; MaxPrice a maximum price. At most one of them.
+	// MinOutE6 is a floor on the output per 1e6 of input. MaxPrice is the most whole input tokens per whole output
+	// token, not base units; it holds no fraction, so set a price like 0.0014 with MinOutE6. At most one of them.
 	MinOutE6 *U64 `json:"minOutE6,omitempty"`
 	MaxPrice *U64 `json:"maxPrice,omitempty"`
 }
 
-// UpdateRequest builds a pause, resume or new floor. ClearMaxPrice sends maxPrice null, which removes it.
+// UpdateRequest builds a pause, resume or new floor, MinOutE6 and MaxPrice as in OpenRequest. ClearMaxPrice sends
+// maxPrice null, which removes it.
 type UpdateRequest struct {
 	Owner          string
 	Position       string
@@ -374,7 +376,8 @@ func dcaError(a *httpx.Answer, obj map[string]json.RawMessage, method string) er
 }
 
 // retryableCodes are retryable whatever the status: a refusal can arrive with HTTP 200 and ok false.
-var retryableCodes = map[string]bool{"rate_limited": true, "rate_limited_open": true, "rpc_unavailable": true, "quote_unavailable": true, "door_busy": true}
+var retryableCodes = map[string]bool{"rate_limited": true, "rate_limited_open": true, "rpc_unavailable": true, "quote_unavailable": true, "door_busy": true,
+	"internal": true, "swap_tag_not_applied": true}
 
 func refuse(method, message string) error {
 	return carbium.NewError(carbium.ErrorInit{Kind: carbium.KindDCA, Method: method, Message: message})
@@ -454,7 +457,7 @@ func (c *Client) Close(ctx context.Context, req CloseRequest) (*Build, error) {
 }
 
 // Send calls POST /send: relays a transaction this API built, once the owner's own wallet signed it. It is sent
-// once and never retried.
+// once and never retried. After `internal` or `dca_unavailable`, read the position before sending again.
 func (c *Client) Send(ctx context.Context, req SendRequest) (*Sent, error) {
 	return call[Sent](ctx, c, "send", http.MethodPost, "/send", nil, req)
 }

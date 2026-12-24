@@ -134,6 +134,26 @@ func TestRefusalsAmountsAndTheKey(t *testing.T) {
 	}
 }
 
+// The guide's table marks both codes retryable; keyless, they arrive at HTTP 200 with ok false.
+func TestInternalAndSwapTagNotAppliedAreRetryable(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		code   string
+		want   bool
+	}{{200, "internal", true}, {500, "internal", true}, {200, "swap_tag_not_applied", true}, {502, "swap_tag_not_applied", true}, {200, "same_mint", false}} {
+		s := planted.Start(t, planted.Answer{Status: tc.status, Body: `{"ok":false,"err":"` + tc.code + `","detail":"d"}`})
+		c, err := New(&Options{BaseURL: s.URL})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Send(context.Background(), SendRequest{TxnBase64: "AQ=="})
+		var e *carbium.Error
+		if !errors.As(err, &e) || e.ErrorCode != tc.code || e.Retryable != tc.want || len(s.Seen()) != 1 {
+			t.Errorf("%d %s: %+v, %d requests, want retryable %v and one request", tc.status, tc.code, err, len(s.Seen()), tc.want)
+		}
+	}
+}
+
 func TestARedirectIsNotFollowed(t *testing.T) {
 	other := planted.Start(t)
 	s := planted.Start(t, planted.Answer{Status: 302, Header: map[string]string{"Location": other.URL + "/health"}})

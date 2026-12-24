@@ -35,6 +35,7 @@ type answer struct {
 	status int
 	header http.Header
 	body   []byte
+	tries  int // the attempt that got this answer
 }
 
 var (
@@ -131,12 +132,12 @@ const (
 )
 
 // send makes one request and applies the retry table. A 200 answer that is a JSON object or array comes back;
-// every other outcome is an error.
-func (c *core) send(ctx context.Context, verb, url string, body []byte, method string, mode sendMode, mcs *uint64) (*answer, error) {
+// every other outcome is an error. attempt is the number of the first try: 1, or more when a batch resends elements.
+func (c *core) send(ctx context.Context, verb, url string, body []byte, method string, mode sendMode, mcs *uint64, attempt int) (*answer, error) {
 	if n := len(body); n > MaxBodyBytes {
 		return nil, NewError(ErrorInit{Kind: KindRequest, Method: method, Message: fmt.Sprintf("the request body is %d bytes; the cap is %d: split the batch or narrow the call", n, MaxBodyBytes)})
 	}
-	for attempt := 1; ; attempt++ {
+	for ; ; attempt++ {
 		a, err := c.do(ctx, verb, url, body)
 		if err != nil {
 			if ctx.Err() != nil {
@@ -159,6 +160,7 @@ func (c *core) send(ctx context.Context, verb, url string, body []byte, method s
 		isObject := len(trimmed) > 0 && trimmed[0] == '{' && json.Valid(trimmed)
 		isArray := len(trimmed) > 0 && trimmed[0] == '[' && json.Valid(trimmed)
 		if a.status == 200 && (isObject || isArray) {
+			a.tries = attempt
 			if isArray || mode != modeCall {
 				return a, nil // a batch's per-element errors are the caller's
 			}
@@ -346,7 +348,7 @@ func (cl *Client) call(ctx context.Context, method string, params any, out any) 
 		return NewError(ErrorInit{Kind: KindRequest, Method: method, Message: err.Error()})
 	}
 	mcs := minContextSlotOf(r.Params)
-	a, err := c.send(ctx, http.MethodPost, c.endpoint, body, method, modeCall, mcs)
+	a, err := c.send(ctx, http.MethodPost, c.endpoint, body, method, modeCall, mcs, 1)
 	if err != nil {
 		return err
 	}
@@ -405,7 +407,9 @@ func (r BatchResult) Decode(out any) error {
 // would refuse is refused before it is sent: a name it does not serve, a method that never batches, DAS mixed with
 // other methods, more than two permit methods, more than one call that needs a compute permit (simulateTransaction,
 // sendTransaction with preflight), more than two getBlock calls, or a body over 51,200 bytes. A refusal of the whole batch is
-// returned as the error; a failed call comes back in its BatchResult.
+// returned as the error; a failed call comes back in its BatchResult. A history page or DAS call the service could not
+// read this time is sent again alone, within the attempts of the whole call and never when the batch holds a
+// sendTransaction; when that fails or ctx ends, the answers already here come back.
 func (cl *Client) Batch(ctx context.Context, calls []BatchCall) ([]BatchResult, error) {
 	if err := cl.check("batch"); err != nil {
 		return nil, err
@@ -465,7 +469,7 @@ func (cl *Client) Batch(ctx context.Context, calls []BatchCall) ([]BatchResult, 
 	if err != nil {
 		return nil, NewError(ErrorInit{Kind: KindRequest, Message: err.Error()})
 	}
-	a, err := c.send(ctx, http.MethodPost, c.endpoint, body, label, modeBatch, nil)
+	a, err := c.send(ctx, http.MethodPost, c.endpoint, body, label, modeBatch, nil, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -482,29 +486,54 @@ func (cl *Client) Batch(ctx context.Context, calls []BatchCall) ([]BatchResult, 
 		e, _ := c.rpcError(label, a.status, refused, a.header, nil)
 		return nil, e
 	}
-	byID := map[uint64]rpcAnswer{}
-	for _, el := range answers {
-		if id, err := strconv.ParseUint(string(bytes.TrimSpace(el.ID)), 10, 64); err == nil {
-			byID[id] = el
-		}
-	}
 	out := make([]BatchResult, len(calls))
 	for i, call := range calls {
-		el, ok := byID[first+uint64(i)]
-		switch {
-		case !ok:
-			out[i].Err = NewError(ErrorInit{Kind: KindUpstream, Method: call.Method, HTTPStatus: a.status, Message: "no answer for this batch element"})
-		case el.Error != nil:
-			out[i].Err, _ = c.rpcError(call.Method, a.status, el.Error, a.header, nil)
-		default:
-			out[i].Result = el.Result
+		out[i].Err = NewError(ErrorInit{Kind: KindUpstream, Method: call.Method, HTTPStatus: a.status, Message: "no answer for this batch element"})
+	}
+	for {
+		byID := map[uint64]rpcAnswer{}
+		for _, el := range answers {
+			if id, err := strconv.ParseUint(string(bytes.TrimSpace(el.ID)), 10, 64); err == nil {
+				byID[id] = el
+			}
+		}
+		var again []request
+		var wait time.Duration
+		for _, r := range reqs {
+			el, ok := byID[r.ID]
+			if !ok || (el.Error == nil && el.Result == nil) {
+				continue // no answer, or one with neither result nor error: it keeps the error it has
+			}
+			if el.Error == nil {
+				out[r.ID-first] = BatchResult{Result: el.Result}
+				continue
+			}
+			e, plan := c.rpcError(r.Method, a.status, el.Error, a.header, nil)
+			out[r.ID-first].Err = e
+			if e.Code == -32011 && label != "sendTransaction" && !c.stop(plan, a.tries) && e.RetryAfter <= c.maxHint {
+				again = append(again, r)
+				wait = max(wait, backoff(plan, a.tries, e.RetryAfter, c.jitter()))
+			}
+		}
+		if len(again) == 0 || c.sleep(ctx, wait) != nil {
+			return out, nil
+		}
+		// From here a failure returns the answers already here: the service charged for them.
+		reqs, answers = again, nil
+		if body, err = encode(reqs); err != nil {
+			return out, nil
+		}
+		if a, err = c.send(ctx, http.MethodPost, c.endpoint, body, label, modeBatch, nil, a.tries+1); err != nil {
+			return out, nil
+		}
+		if json.Unmarshal(a.body, &answers) != nil {
+			return out, nil // not a batch's answer
 		}
 	}
-	return out, nil
 }
 
 // wholeBatchRefusal returns the shared error when every element carries the same code and the same reason: the
-// service refused the batch as a whole.
+// service refused the batch as a whole. A history page's error is always its own.
 func wholeBatchRefusal(answers []rpcAnswer) *rpcErrorBody {
 	if len(answers) == 0 || answers[0].Error == nil {
 		return nil
@@ -517,7 +546,7 @@ func wholeBatchRefusal(answers []rpcAnswer) *rpcErrorBody {
 		return r
 	}
 	reason := reasonOf(first)
-	if reason == "" {
+	if reason == "" || reason == historyUnavailable {
 		return nil
 	}
 	for _, el := range answers {

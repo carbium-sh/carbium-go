@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -569,6 +570,231 @@ func TestCase19ABatchComesBackInTheOrderSent(t *testing.T) {
 	}
 }
 
+// byMethod answers a batch last element first, each element with the member planted for its method: a result or an error.
+func byMethod(members map[string]string) reply {
+	return reply{answer: func(body []byte) string {
+		var calls []request
+		_ = json.Unmarshal(body, &calls)
+		var out []string
+		for i := len(calls) - 1; i >= 0; i-- {
+			out = append(out, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,%s}`, calls[i].ID, members[calls[i].Method]))
+		}
+		return "[" + strings.Join(out, ",") + "]"
+	}}
+}
+
+// callsSent are the calls of each batch the planted server got, by id and method.
+func callsSent(p *planted) [][]string {
+	var out [][]string
+	for _, s := range p.seen() {
+		var calls []request
+		_ = json.Unmarshal(s.body, &calls)
+		var names []string
+		for _, call := range calls {
+			names = append(names, fmt.Sprintf("%d %s", call.ID, call.Method))
+		}
+		out = append(out, names)
+	}
+	return out
+}
+
+const (
+	historyDown = `"error":{"code":-32011,"message":"address history index temporarily unavailable, retry","data":{"reason":"HISTORY_INDEX_UNAVAILABLE","retryable":true}}`
+	dasTimedOut = `"error":{"code":-32011,"message":"das upstream timed out"}`
+)
+
+// historyBatch is two answered calls around one history page.
+var historyBatch = []BatchCall{{Method: "getSlot"}, {Method: "getSignaturesForAddress", Params: []any{"a"}}, {Method: "getBlockHeight"}}
+
+func TestABatchResendsOnlyTheHistoryPageThatFailed(t *testing.T) {
+	members := map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"result":5`}
+	p := plant(t, byMethod(members), byMethod(map[string]string{"getSignaturesForAddress": `"result":["page"]`}))
+	c, w := testClient(t, p, nil)
+	res, err := c.Batch(context.Background(), historyBatch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(res[0].Result) != "7" || string(res[1].Result) != `["page"]` || res[1].Err != nil || string(res[2].Result) != "5" {
+		t.Fatalf("%+v", res)
+	}
+	if got := fmt.Sprint(callsSent(p)); got != "[[1 getSlot 2 getSignaturesForAddress 3 getBlockHeight] [2 getSignaturesForAddress]]" {
+		t.Fatalf("sent %s", got)
+	}
+	if !sameWaits(w.list(), time.Second) {
+		t.Fatalf("waits %v, want 1s: the guide's first wait, which the element does not carry", w.list())
+	}
+}
+
+func TestADASBatchResendsOnlyTheElementsThatTimedOut(t *testing.T) {
+	calls := []BatchCall{{Method: "getAsset", Params: GetAssetParams{ID: "x"}}, {Method: "getAssetsByOwner", Params: GetAssetsByOwnerParams{OwnerAddress: "o"}}, {Method: "searchAssets", Params: map[string]any{"ownerAddress": "o"}}}
+	for _, tc := range []struct{ owner, sent string }{
+		{`"result":2`, "[[1 getAsset 2 getAssetsByOwner 3 searchAssets] [3 searchAssets]]"},
+		{dasTimedOut, "[[1 getAsset 2 getAssetsByOwner 3 searchAssets] [2 getAssetsByOwner 3 searchAssets]]"},
+	} {
+		p := plant(t, byMethod(map[string]string{"getAsset": `"result":1`, "getAssetsByOwner": tc.owner, "searchAssets": dasTimedOut}),
+			byMethod(map[string]string{"getAssetsByOwner": `"result":2`, "searchAssets": `"result":3`}))
+		c, w := testClient(t, p, nil)
+		res, err := c.Batch(context.Background(), calls)
+		if err != nil || string(res[0].Result) != "1" || string(res[1].Result) != "2" || string(res[2].Result) != "3" {
+			t.Errorf("%+v, %v", res, err)
+		}
+		if got := fmt.Sprint(callsSent(p)); got != tc.sent || !sameWaits(w.list(), ms(250)) {
+			t.Errorf("sent %s after %v, want %s after 250ms", got, w.list(), tc.sent)
+		}
+	}
+}
+
+func TestABatchOfHistoryPagesOnlyKeepsAnErrorPerElement(t *testing.T) {
+	for _, tc := range []struct {
+		pages, maxAttempts int
+		waits              []time.Duration
+	}{
+		{1, 0, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}},
+		{2, 0, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}},
+		{2, 2, []time.Duration{time.Second}},
+		{1, 1, nil},
+	} {
+		p := plant(t, byMethod(map[string]string{"getSignaturesForAddress": historyDown}))
+		c, w := testClient(t, p, &Options{MaxAttempts: tc.maxAttempts})
+		res, err := c.Batch(context.Background(), slices.Repeat(historyBatch[1:2], tc.pages))
+		if err != nil || len(res) != tc.pages {
+			t.Errorf("%+v: %d results, %v: want an error per element", tc, len(res), err)
+			continue
+		}
+		for _, r := range res {
+			if r.Err == nil || r.Err.Reason != "HISTORY_INDEX_UNAVAILABLE" || !r.Err.Retryable || r.Err.Method != "getSignaturesForAddress" {
+				t.Errorf("%+v: %+v", tc, r)
+			}
+		}
+		if len(p.seen()) != len(tc.waits)+1 || !sameWaits(w.list(), tc.waits...) {
+			t.Errorf("%+v: %d requests, waits %v", tc, len(p.seen()), w.list())
+		}
+	}
+}
+
+func TestOneAttemptCountCoversTheWholeBatchCall(t *testing.T) {
+	for _, status := range []int{429, 503} {
+		p := plant(t, reply{status: status, body: rpcErr(-32005, "slow down", "", nil)},
+			byMethod(map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"result":5`}))
+		c, _ := testClient(t, p, nil)
+		res, err := c.Batch(context.Background(), historyBatch)
+		if err != nil || string(res[0].Result) != "7" || res[1].Err == nil || len(p.seen()) != 4 {
+			t.Errorf("%d first: %+v, %v, %d requests, want 4", status, res, err, len(p.seen()))
+		}
+	}
+}
+
+func TestAFailedResendLosesNoAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		resend   reply
+		requests int
+	}{
+		"402":           {reply{status: 402, body: rpcErr(-32002, "credits exhausted", "", nil)}, 2},
+		"503":           {reply{status: 503, body: rpcErr(-32000, "upstream RPC unavailable", "", nil)}, 4},
+		"one object":    {reply{body: ok("1")}, 2},
+		"not JSON":      {reply{body: "<html>"}, 2},
+		"no element":    {reply{body: "[]"}, 2},
+		"no outcome":    {reply{body: `[{"jsonrpc":"2.0","id":2}]`}, 2},
+		"another's id":  {reply{body: `[{"jsonrpc":"2.0","id":1,"result":"stray"}]`}, 2},
+		"a null for id": {reply{body: `[{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"x","data":{"reason":"BATCH_TOO_LARGE"}}}]`}, 2},
+	} {
+		p := plant(t, byMethod(map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"result":5`}), tc.resend)
+		c, _ := testClient(t, p, nil)
+		res, err := c.Batch(context.Background(), historyBatch)
+		if err != nil || string(res[0].Result) != "7" || string(res[2].Result) != "5" || res[1].Err == nil || res[1].Err.Code != -32011 {
+			t.Errorf("%s: %+v, %v", name, res, err)
+		}
+		if len(p.seen()) != tc.requests {
+			t.Errorf("%s: %d requests, want %d", name, len(p.seen()), tc.requests)
+		}
+	}
+}
+
+func TestABatchHoldingASendIsNotResent(t *testing.T) {
+	p := plant(t, byMethod(map[string]string{"sendTransaction": `"result":"sig"`, "getSignaturesForAddress": historyDown}))
+	c, w := testClient(t, p, nil)
+	res, err := c.Batch(context.Background(), []BatchCall{{Method: "sendTransaction", Params: []any{"tx"}}, historyBatch[1]})
+	if err != nil || string(res[0].Result) != `"sig"` || res[1].Err == nil || len(p.seen()) != 1 || len(w.list()) != 0 {
+		t.Fatalf("%+v, %v, %d requests, waits %v: want the signature at once", res, err, len(p.seen()), w.list())
+	}
+}
+
+func TestABatchElementIsNotResentPastTheHintLimitOrMarkedNotRetryable(t *testing.T) {
+	long := byMethod(map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"result":5`})
+	long.header = map[string]string{"Retry-After": "60"}
+	final := byMethod(map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": strings.Replace(historyDown, "true", "false", 1), "getBlockHeight": `"result":5`})
+	for _, tc := range []struct {
+		first reply
+		hint  time.Duration
+	}{{long, time.Minute}, {final, 0}} {
+		p := plant(t, tc.first)
+		c, _ := testClient(t, p, nil)
+		res, err := c.Batch(context.Background(), historyBatch)
+		if err != nil || string(res[0].Result) != "7" || res[1].Err == nil || res[1].Err.RetryAfter != tc.hint || len(p.seen()) != 1 {
+			t.Errorf("%+v, %v, %d requests, want 1", res, err, len(p.seen()))
+		}
+	}
+}
+
+func TestOtherFailedBatchElementsAreNeverResent(t *testing.T) {
+	p := plant(t, byMethod(map[string]string{"getSlot": `"error":{"code":-32005,"message":"slow down"}`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"error":{"code":-32602,"message":"invalid params"}`}))
+	c, _ := testClient(t, p, nil)
+	res, err := c.Batch(context.Background(), historyBatch)
+	if err != nil || res[0].Err == nil || res[0].Err.Code != -32005 || res[2].Err == nil || res[2].Err.Code != -32602 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	for _, sent := range callsSent(p)[1:] {
+		if fmt.Sprint(sent) != "[2 getSignaturesForAddress]" {
+			t.Fatalf("resent %v", sent)
+		}
+	}
+}
+
+func TestACancelDuringTheBatchWaitReturnsTheAnswersHeld(t *testing.T) {
+	p := plant(t, byMethod(map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"result":5`}))
+	c, _ := testClient(t, p, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c.c.sleep = func(ctx context.Context, _ time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	res, err := c.Batch(ctx, historyBatch)
+	if err != nil || string(res[0].Result) != "7" || string(res[2].Result) != "5" || res[1].Err == nil || res[1].Err.Code != -32011 || len(p.seen()) != 1 {
+		t.Fatalf("%+v, %v, %d requests", res, err, len(p.seen()))
+	}
+}
+
+func TestADeadlineDuringAResendReturnsTheAnswersHeld(t *testing.T) {
+	late := byMethod(map[string]string{"getSignaturesForAddress": `"result":["page"]`})
+	late.delay = 2 * time.Second
+	p := plant(t, byMethod(map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"result":5`}), late)
+	c, _ := testClient(t, p, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), ms(300))
+	defer cancel()
+	res, err := c.Batch(ctx, historyBatch)
+	if err != nil || string(res[0].Result) != "7" || string(res[2].Result) != "5" || res[1].Err == nil || res[1].Err.Code != -32011 || len(p.seen()) != 2 {
+		t.Fatalf("%+v, %v, %d requests", res, err, len(p.seen()))
+	}
+}
+
+func TestAResendWaitsTheHintAndItsOwnErrorReplacesTheFirst(t *testing.T) {
+	first := byMethod(map[string]string{"getSlot": `"result":7`, "getSignaturesForAddress": historyDown, "getBlockHeight": `"result":5`})
+	first.header = map[string]string{"Retry-After": "3"}
+	p := plant(t, reply{body: ok("7")}, first, byMethod(map[string]string{"getSignaturesForAddress": `"error":{"code":-32602,"message":"bad"}`}))
+	c, w := testClient(t, p, nil)
+	if _, err := c.GetSlot(context.Background(), nil); err != nil { // the batch's ids do not start at 1
+		t.Fatal(err)
+	}
+	res, err := c.Batch(context.Background(), historyBatch)
+	if err != nil || string(res[0].Result) != "7" || string(res[2].Result) != "5" || res[1].Err == nil || res[1].Err.Code != -32602 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if len(p.seen()) != 3 || !sameWaits(w.list(), 3*time.Second) {
+		t.Fatalf("%d requests after %v, want 3 after 3s", len(p.seen()), w.list())
+	}
+}
+
 func TestCase21AKeyOfTheWrongKindOrAnUnservedSchemeIsRefused(t *testing.T) {
 	account := "c_acct_" + "Abc123Def456"
 	for _, tc := range []struct {
@@ -638,6 +864,9 @@ func TestDecideRetryRows(t *testing.T) {
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32014, hasCode: true}, &retryPlan{base: time.Second, cap: time.Second, maxAttempts: 4}},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32024, hasCode: true}, standardPlan},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32011, hasCode: true, message: "das upstream timed out"}, standardPlan},
+		{retryContext{method: "getSlot", httpStatus: 200, code: -32011, hasCode: true, data: data(`{"reason":"HISTORY_INDEX_UNAVAILABLE","retryable":true}`)}, &retryPlan{base: time.Second, cap: 4 * time.Second, maxAttempts: 4}},
+		{retryContext{method: "getSlot", httpStatus: 200, code: -32011, hasCode: true, data: data(`{"reason":"HISTORY_INDEX_UNAVAILABLE","retryable":false}`)}, nil},
+		{retryContext{method: "sendTransaction", httpStatus: 200, code: -32011, hasCode: true, data: data(`{"reason":"HISTORY_INDEX_UNAVAILABLE"}`)}, nil},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32603, hasCode: true, message: "Internal error"}, standardPlan},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32603, hasCode: true, message: "Internal error: more"}, nil},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32010, hasCode: true, message: "the peer refused the copy"}, &retryPlan{base: 20 * time.Second, cap: 20 * time.Second, maxAttempts: 2}},

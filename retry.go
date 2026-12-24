@@ -38,6 +38,9 @@ var internalError = regexp.MustCompile(`^(Internal error|das upstream refused th
 // notConfigured are the 503s that say no quote service stands behind the endpoint (quote, swap, prices and health).
 var notConfigured = []string{"quote upstream not configured", "swap upstream not configured", "quote plane upstream not configured"}
 
+// historyUnavailable is the reason of a history page the service could not read this time.
+const historyUnavailable = "HISTORY_INDEX_UNAVAILABLE"
+
 // decideRetry is the published retry table as one pure function: the plan for a failed attempt, or nil when it
 // must not be sent again. Rows are tried in order.
 func decideRetry(rc retryContext) *retryPlan {
@@ -74,6 +77,9 @@ func decideRetry(rc retryContext) *retryPlan {
 		}
 		return withAttempts(standardPlan, 2)
 	case 200:
+		if reason, _ := dataString(rc.data, "reason"); rc.code == -32011 && reason == historyUnavailable {
+			return &retryPlan{base: time.Second, cap: 4 * time.Second, maxAttempts: 4} // a history page's element of a batch
+		}
 		if _, ok := rc.data["reason"]; ok {
 			return nil // a policy answer at 200 is final
 		}

@@ -10,4 +10,11 @@
 // github.com/carbium-sh/carbium-go/stream, so gRPC stays out of this module's dependencies.
 //
 // Every failure is an *Error; check it with errors.As. A key never appears in an error, a URL or formatted output.
+//
+// # Links
+//
+//   - Get a free key, https://carbium.sh
+//   - Carbium API docs, https://carbium.sh/docs
+//   - Go SDK guide, https://carbium.sh/sdk/go
+//   - Recipes in Go, https://github.com/carbium-sh/cookbook
 package carbium

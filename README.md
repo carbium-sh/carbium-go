@@ -82,7 +82,7 @@ err = res[0].Decode(&slot)
 
 Token scans (`getTokenAccountsByOwner`, `getTokenAccountsByDelegate`) are billed by rows, 1 credit for 20 then 1 per row,
 up to 9,981 credits; `getProgramAccounts` costs 10; a `getTransactionsForAddress` walk costs 1 plus 1 per upstream call
-after the first, up to 1,025 at `limit` 1000. Name a mint, keep `limit` small, and read the method notes at https://carbium.sh/skill.md before running
+after the first, up to 1,025 at `limit` 1000. Name a mint, keep `limit` small, and read "Scans" in https://carbium.sh/skill/rpc.md before running
 one in a loop.
 
 ### Swap: quote, build, sign with your own wallet, send
@@ -131,7 +131,7 @@ keeps the xMM venue out of the route, and `USD: carbium.Ptr(true)` adds `SrcAmou
 
 Quote with `Quote`. The old REST path `GET /cq1/quote` is no longer offered, and with it went `Client.Cq1Quote`, the
 `Cq1QuoteParams`, `Cq1Quote`, `Cq1RouteLeg` and `Cq1SwapInfo` types and `RESTRoutes`; to move off it, see
-"Moving off `GET /cq1/quote`" in https://carbium.sh/skill.md. `account.SignupPinStartReq.TermsVersion` is now a
+"Moving off `GET /cq1/quote`" in https://carbium.sh/skill/quote.md. `account.SignupPinStartReq.TermsVersion` is now a
 `string`, as carbium.sh lists `terms_version` as required for `account.PinStart`.
 
 ## Errors and retries
@@ -150,7 +150,8 @@ Every failure is a `*carbium.Error`; check it with `errors.As`.
 | `RequestID` | `x-request-id`, to quote to support |
 | `Data` | `error.data` as served |
 
-The retry policy is the one published in skill.md and applies to every HTTP call on services.carbium.sh: wait the
+The retry policy is the one published under "One retry and backoff policy (all planes)" in
+https://carbium.sh/skill/account.md and applies to every HTTP call on services.carbium.sh: wait the
 larger of the server's hint (`retry-after-ms`, else `retryAfterMs` in the error's data, else `Retry-After`) and 250
 ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint over `MaxHint` (30 s by default) is
 not waited for: the error comes back at once with it in `RetryAfter`; at most 4 attempts unless the published row
@@ -159,7 +160,9 @@ that say no quote service stands behind the endpoint (`quote upstream not config
 configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits exhausted), 403, bad params
 (apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and
 every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
-lowers the attempt count. Each attempt times out after 100 s by default.
+lowers the attempt count. Each attempt times out after 100 s by default. In a batch, only an element that failed with
+`HISTORY_INDEX_UNAVAILABLE` or `das upstream timed out` is sent again, within the same attempts and never when the batch
+holds a `sendTransaction`; every other element's error comes back as it is.
 
 Keys never appear in error messages, data, URLs or formatted output: `%v`, `%+v` and `%#v` of a client or an error show
 a placeholder. An endpoint or URL that carries a key or a token is refused, in any spelling: a key label (`c_serv_`,
