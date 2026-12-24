@@ -57,7 +57,16 @@ func (e *Error) Unwrap() error { return e.cause }
 // A key wherever its label appears, as carbium-rs cuts it, or a key-bearing URL part, which keeps its label.
 var secret = regexp.MustCompile(`(c_serv_|c_acct_|whsec_)[A-Za-z0-9+/=_-]{5,}|((?i)(?:api[-_]?key|token)=)[^&\s"'<>]+`)
 
-func redact(s string) string { return secret.ReplaceAllString(s, "${1}${2}…") }
+// Characters that do not show, as RedactSecrets of the main module names them: one inside a key splits it for a pattern.
+var hidden = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x{9f}\x{ad}\x{34f}\x{61c}\x{115f}\x{1160}\x{17b4}\x{17b5}\x{180b}-\x{180f}\x{200b}-\x{200f}\x{202a}-\x{202e}\x{2060}-\x{206f}\x{3164}\x{fe00}-\x{fe0f}\x{feff}\x{ffa0}\x{fff0}-\x{fffb}\x{1bca0}-\x{1bca3}\x{1d173}-\x{1d17a}\x{e0000}-\x{e0fff}]|\\(?:u\{[0-9a-fA-F]{1,6}\}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8}|x[0-9a-fA-F]{2}|[0bf])`)
+
+func redact(s string) string {
+	shown := hidden.ReplaceAllString(s, "")
+	if cut := secret.ReplaceAllString(shown, "${1}${2}…"); cut != shown {
+		return cut
+	}
+	return s
+}
 
 func newError(kind string, code codes.Code, msg string, cause error) *Error {
 	return &Error{Kind: kind, Code: code, Message: redact(msg), cause: cause}

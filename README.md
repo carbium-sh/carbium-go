@@ -292,6 +292,11 @@ Reads: `Quote`, `Positions`, `History`, `Position`, `Health`. Builders: `Open`, 
 relays bytes the owner signed, once. Server side only: a browser page is refused with `forbidden_origin`. Errors are
 kind `dca` with the API's `err` string as `ErrorCode`.
 
+`Certified: true` on `Open` gives the DCA a signer of its own. The answer names it in `Signer`, and the opening puts a small
+SOL deposit on it, `Cost["signerDeposit"]`, which pays the network fee of each buy; what is left comes back when the DCA
+ends. On `Quote`, `Certified` with `Cycles` and `Owner` counts the deposit in `Cost`. Verify the signer before the owner
+signs, with `keeperOf` in the DCA guide's [check.mjs](https://carbium.io/docs/dca/check.mjs).
+
 ## Token API
 
 ```go

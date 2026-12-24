@@ -106,6 +106,10 @@ type QuoteRequest struct {
 	Amount      U64
 	SlippageBps *uint32
 	Owner       string
+	// Certified counts the SOL deposit on the DCA's own signer in the answer's Cost. It needs Owner and Cycles, the number
+	// of buys: without them the API leaves the deposit out and says nothing. With SOL as the input there is no Cost.
+	Certified bool
+	Cycles    uint32
 }
 
 // OpenRequest builds an open. Set exactly one of AmountPerCycle and TotalAmount, and exactly one of IntervalSecs
@@ -129,6 +133,9 @@ type OpenRequest struct {
 	// token, not base units; it holds no fraction, so set a price like 0.0014 with MinOutE6. At most one of them.
 	MinOutE6 *U64 `json:"minOutE6,omitempty"`
 	MaxPrice *U64 `json:"maxPrice,omitempty"`
+	// Certified gives the DCA a signer of its own, with a small SOL deposit on it; without it Carbium's keeper sends the
+	// buys. Set it once your check verifies the answer's Signer (keeperOf in the DCA guide's check.mjs).
+	Certified bool `json:"certified,omitempty"`
 }
 
 // UpdateRequest builds a pause, resume or new floor, MinOutE6 and MaxPrice as in OpenRequest. ClearMaxPrice sends
@@ -183,14 +190,23 @@ type SendRequest struct {
 	BuiltTxnBase64 string `json:"built_txn_base64,omitempty"`
 }
 
+// Signer is the key made for one DCA alone, which sends its buys. Certificate is the signature of Carbium's keeper for
+// it, base64: verify it before the owner signs.
+type Signer struct {
+	Address     string `json:"address"`
+	Certificate string `json:"certificate"`
+}
+
 // Build is a built, unsigned v0 transaction for the owner to sign and send.
 type Build struct {
 	TxnBase64            string                     `json:"txn_base64"`
 	Blockhash            string                     `json:"blockhash"`
 	LastValidBlockHeight U64                        `json:"last_valid_block_height"`
 	Position             string                     `json:"position"`
-	Cost                 map[string]json.RawMessage `json:"cost"`
+	Cost                 map[string]json.RawMessage `json:"cost"` // lamports; signerDeposit on a certified open
 	Summary              map[string]json.RawMessage `json:"summary"`
+	// Signer is set on a certified open, and on an update that leaves such a DCA running.
+	Signer *Signer `json:"signer,omitempty"`
 }
 
 // OpenBuild is the open's Build with the new position's accounts.
@@ -246,7 +262,8 @@ type Buy struct {
 	Detail     *string `json:"detail"`
 }
 
-// Position is one open position. Status is active, waiting, paused, not_served, empty, finished or closed.
+// Position is one open position. Status is active, waiting, paused, not_served, empty, finished or closed. Crank is the
+// key that sends the buys: the DCA's own signer while it runs, Carbium's keeper without one, the owner while paused.
 type Position struct {
 	Address         string          `json:"address"`
 	Owner           string          `json:"owner"`
@@ -276,6 +293,23 @@ type Position struct {
 	OpenedSignature *string         `json:"openedSignature"`
 	Served          *bool           `json:"served"`
 	NotServed       *string         `json:"notServed"`
+}
+
+// MiddleDebt is what a close pays back for route accounts: Owed lamports to Payer, the DCA's own signer or Carbium's
+// keeper.
+type MiddleDebt struct {
+	Payer string `json:"payer"`
+	Owed  U64    `json:"owed"`
+}
+
+// Debt reads MiddleDebt; nil when nothing is owed.
+func (p Position) Debt() (*MiddleDebt, error) {
+	var d *MiddleDebt
+	if len(p.MiddleDebt) == 0 {
+		return nil, nil
+	}
+	err := json.Unmarshal(p.MiddleDebt, &d)
+	return d, err
 }
 
 // PositionDetail is one position with its fills, or its closed record when Closed is true.
@@ -377,7 +411,7 @@ func dcaError(a *httpx.Answer, obj map[string]json.RawMessage, method string) er
 
 // retryableCodes are retryable whatever the status: a refusal can arrive with HTTP 200 and ok false.
 var retryableCodes = map[string]bool{"rate_limited": true, "rate_limited_open": true, "rpc_unavailable": true, "quote_unavailable": true, "door_busy": true,
-	"internal": true, "swap_tag_not_applied": true}
+	"signer_unavailable": true, "internal": true, "swap_tag_not_applied": true}
 
 func refuse(method, message string) error {
 	return carbium.NewError(carbium.ErrorInit{Kind: carbium.KindDCA, Method: method, Message: message})
@@ -385,12 +419,19 @@ func refuse(method, message string) error {
 
 // Quote calls GET /quote: the price of one buy, the fee rate and the owner's limits.
 func (c *Client) Quote(ctx context.Context, req QuoteRequest) (*Quote, error) {
+	if req.Certified && (req.Cycles == 0 || req.Owner == "") {
+		return nil, refuse("quote", "Certified needs Cycles and Owner: without them the answer leaves the signer's deposit out")
+	}
 	q := url.Values{"inputMint": {req.InputMint}, "outputMint": {req.OutputMint}, "amount": {strconv.FormatUint(uint64(req.Amount), 10)}}
 	if req.SlippageBps != nil {
 		q.Set("slippageBps", strconv.FormatUint(uint64(*req.SlippageBps), 10))
 	}
 	if req.Owner != "" {
 		q.Set("owner", req.Owner)
+	}
+	if req.Certified {
+		q.Set("certified", "true")
+		q.Set("cycles", strconv.FormatUint(uint64(req.Cycles), 10))
 	}
 	return call[Quote](ctx, c, "quote", http.MethodGet, "/quote", q, nil)
 }

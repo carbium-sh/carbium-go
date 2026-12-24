@@ -87,3 +87,21 @@ func TestTheDashboardPrefixStaysReadable(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestAKeySplitByACharacterThatDoesNotShowIsCutWhole(t *testing.T) {
+	key := "c_serv_" + "AbCdEfGhTailTailTail"
+	for _, hidden := range []string{"\x00", "\x7f", "\u00ad", "\u180e", "\u200b", "\u202e", "\u2060", "\ufe0f", "\ufeff", "\U000e0041",
+		`\u200b`, `\u0000`, `\udb40\udc41`, `\u{200b}`, `\0`, `\x00`, `\b`, `\U000e0041`} { // and as raw JSON, Rust, Go or Python text writes one
+		for _, at := range []int{3, 9, 15} { // in the label, right after it, and later: the part after the split went through
+			if got := RedactSecrets("bad key " + key[:at] + hidden + key[at:] + ", stop"); got != "bad key c_serv_…, stop" {
+				t.Errorf("%+q at %d: %q", hidden, at, got)
+			}
+		}
+	}
+	if got := RedactSecrets("?api-\u200bkey=" + "a1b2c3" + "\u200bd4&x=1"); got != "?api-key=…&x=1" {
+		t.Errorf("a key in an address: %q", got)
+	}
+	if in := "a \U0001f469\u200d\U0001f4bb and c_serv_Ab\u200bCd"; RedactSecrets(in) != in {
+		t.Errorf("text without a key changed: %q", RedactSecrets(in))
+	}
+}

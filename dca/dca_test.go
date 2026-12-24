@@ -134,13 +134,13 @@ func TestRefusalsAmountsAndTheKey(t *testing.T) {
 	}
 }
 
-// The guide's table marks both codes retryable; keyless, they arrive at HTTP 200 with ok false.
-func TestInternalAndSwapTagNotAppliedAreRetryable(t *testing.T) {
+// The guide says to retry these codes; keyless, they arrive at HTTP 200 with ok false.
+func TestRefusalsOnTheServicesSideAreRetryableAtAnyStatus(t *testing.T) {
 	for _, tc := range []struct {
 		status int
 		code   string
 		want   bool
-	}{{200, "internal", true}, {500, "internal", true}, {200, "swap_tag_not_applied", true}, {502, "swap_tag_not_applied", true}, {200, "same_mint", false}} {
+	}{{200, "internal", true}, {500, "internal", true}, {200, "swap_tag_not_applied", true}, {502, "swap_tag_not_applied", true}, {200, "signer_unavailable", true}, {503, "signer_unavailable", true}, {200, "same_mint", false}} {
 		s := planted.Start(t, planted.Answer{Status: tc.status, Body: `{"ok":false,"err":"` + tc.code + `","detail":"d"}`})
 		c, err := New(&Options{BaseURL: s.URL})
 		if err != nil {
@@ -265,5 +265,64 @@ func TestSendCarriesOnlyTheDocumentedFields(t *testing.T) {
 	var body map[string]any
 	if json.Unmarshal(seen[0].Body, &body) != nil || !reflect.DeepEqual(body, map[string]any{"txn_base64": "AQ==", "built_txn_base64": "AQ=="}) {
 		t.Fatalf("send carried %s, want exactly txn_base64 and built_txn_base64", seen[0].Body)
+	}
+}
+
+func TestADcaOpensWithASignerOfItsOwnOnlyWhenTheCallerAsks(t *testing.T) {
+	plain := `{"ok":true,"txn_base64":"AQ==","blockhash":"h","last_valid_block_height":"5","position":"p","cost":{"feeLamports":"5000"},"summary":{},"authority":"a","escrowAccount":"e","index":0,"plan":{}}`
+	own := strings.Replace(plain, `"feeLamports":"5000"}`, `"feeLamports":"5000","signerDeposit":"2703025"},"signer":{"address":"s","certificate":"Y2VydA=="}`, 1)
+	quote := `{"ok":true,"cost":{"requiredLamports":"9954495","heldLamports":"1"}}`
+	debts := `{"ok":true,"owner":"o","next":null,"positions":[{"middleDebt":{"payer":"s","owed":"2039280"}},{"middleDebt":null},{}]}`
+	s := planted.Start(t, planted.Answer{Body: own}, planted.Answer{Body: plain}, planted.Answer{Body: own}, planted.Answer{Body: quote}, planted.Answer{Body: debts})
+	c, err := New(&Options{BaseURL: s.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, per, secs, resume := context.Background(), U64(5), uint64(60), false
+	req := OpenRequest{Owner: "o", InputMint: "a", OutputMint: "b", Cycles: 2, AmountPerCycle: &per, IntervalSecs: &secs}
+	certified := req
+	certified.Certified = true
+	built, err := c.Open(ctx, certified)
+	if err != nil || built.Signer == nil || *built.Signer != (Signer{"s", "Y2VydA=="}) || string(built.Cost["signerDeposit"]) != `"2703025"` {
+		t.Fatalf("%+v %v", built, err)
+	}
+	built, err = c.Open(ctx, req)
+	if err != nil || built.Signer != nil {
+		t.Fatalf("%+v %v", built, err)
+	}
+	if out, _ := json.Marshal(built.Build); strings.Contains(string(out), "signer") {
+		t.Errorf("a plain build names a signer: %s", out)
+	}
+	resumed, err := c.Update(ctx, UpdateRequest{Owner: "o", Position: "p", Paused: &resume})
+	if err != nil || resumed.Signer == nil || resumed.Signer.Address != "s" {
+		t.Fatalf("%+v %v", resumed, err)
+	}
+	for _, short := range []QuoteRequest{{Certified: true, Owner: "o"}, {Certified: true, Cycles: 2}} {
+		if _, err := c.Quote(ctx, short); err == nil || !strings.Contains(err.Error(), "Certified needs Cycles and Owner") {
+			t.Errorf("%+v: %v", short, err)
+		}
+	}
+	if q, err := c.Quote(ctx, QuoteRequest{InputMint: "a", OutputMint: "b", Amount: 5, Owner: "o", Certified: true, Cycles: 1000}); err != nil || q.Cost == nil {
+		t.Fatal(q, err)
+	}
+	positions, err := c.Positions(ctx, "o", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, err := positions.Positions[0].Debt(); err != nil || d == nil || *d != (MiddleDebt{"s", 2039280}) {
+		t.Errorf("%+v %v", d, err)
+	}
+	for _, p := range positions.Positions[1:] {
+		if d, err := p.Debt(); d != nil || err != nil {
+			t.Errorf("%+v %v", d, err)
+		}
+	}
+	seen := s.Seen()
+	body := `{"owner":"o","inputMint":"a","outputMint":"b","cycles":2,"amountPerCycle":"5","intervalSecs":60`
+	if string(seen[0].Body) != body+`,"certified":true}` || string(seen[1].Body) != body+"}" {
+		t.Errorf("%s\n%s", seen[0].Body, seen[1].Body)
+	}
+	if len(seen) != 5 || seen[3].Path != "/quote?amount=5&certified=true&cycles=1000&inputMint=a&outputMint=b&owner=o" {
+		t.Errorf("%d requests, quote %s", len(seen), seen[3].Path)
 	}
 }
