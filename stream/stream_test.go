@@ -422,6 +422,111 @@ func TestOutOfRangeReseedsThenSubscribesLiveAtOnce(t *testing.T) {
 	}
 }
 
+// inOrder records every status and every OnReseed call ("read") in one list. onWait, when set, runs at each retry status.
+func inOrder(h *Handlers, onWait func(time.Duration)) func() []string {
+	var mu sync.Mutex
+	var events []string
+	note := func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, s)
+	}
+	h.OnReseed = func(context.Context, *uint64) { note("read") }
+	h.OnStatus = func(s Status) {
+		if s.Type != "retry" {
+			note(s.Type)
+			return
+		}
+		note("wait " + s.Delay.String())
+		if onWait != nil {
+			onWait(s.Delay)
+		}
+	}
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), events...)
+	}
+}
+
+func TestARetryBetweenTwoGapsKeepsTheCountAndACloseInTheWaitEndsTheStreamThere(t *testing.T) {
+	end := func(code codes.Code) func(grpc.ServerStream) error {
+		return func(grpc.ServerStream) error { return status.Error(code, "ended") }
+	}
+	f := &fake{script: []func(grpc.ServerStream) error{end(codes.OutOfRange), end(codes.Unavailable), end(codes.OutOfRange)}}
+	c := start(t, f)
+	h := (&recorder{}).hook(c)
+	c.sleep = sleepContext
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var closed time.Time
+	events := inOrder(&h, func(d time.Duration) {
+		if d == 4*time.Second {
+			closed = time.Now()
+			cancel()
+		}
+	})
+	rc, err := c.SubscribeWithReconnect(ctx, Filters{Slots: map[string]*geyserpb.SubscribeRequestFilterSlots{"s": {}}}, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, rc)
+	got := strings.Join(events(), ", ")
+	if want := "connected, reseed, read, connected, wait 2s, reseed, read, connected, wait 4s, stopped"; got != want || time.Since(closed) > 500*time.Millisecond {
+		t.Fatalf("ended %v after the close: %s", time.Since(closed), got)
+	}
+}
+
+func TestAGapAfterAStreamThatRanFor30sSubscribesAgainAtOnceHoweverManyCameBefore(t *testing.T) {
+	gap := func(grpc.ServerStream) error { return status.Error(codes.OutOfRange, "gap: re-seed required") }
+	f := &fake{script: []func(grpc.ServerStream) error{gap, gap, gap, nil}}
+	c := start(t, f)
+	r := &recorder{}
+	h := r.hook(c)
+	now := time.Unix(0, 0)
+	c.now = func() time.Time { now = now.Add(30 * time.Second); return now }
+	rc, err := c.SubscribeWithReconnect(context.Background(), Filters{Slots: map[string]*geyserpb.SubscribeRequestFilterSlots{"s": {}}}, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the fourth subscribe", func() bool { return len(f.firstRequests()) == 4 })
+	rc.Close()
+	waitDone(t, rc)
+	if len(r.waits()) != 0 {
+		t.Fatalf("it waited %v", r.waits())
+	}
+}
+
+// It subscribed as fast as the server answered. With one update between the gaps too: each start is charged.
+func TestAGapAnsweredAgainAndAgainWaitsAsARetryAfterTheFirst(t *testing.T) {
+	for _, updates := range []int{0, 1} {
+		gap := func(s grpc.ServerStream) error {
+			if updates > 0 {
+				send(s, slotUpdate(500))
+			}
+			return status.Error(codes.OutOfRange, "gap: re-seed required")
+		}
+		f := &fake{script: []func(grpc.ServerStream) error{gap}} // the last step answers every later subscribe
+		c := start(t, f)
+		r := &recorder{}
+		h := r.hook(c)
+		c.sleep = sleepContext
+		events := inOrder(&h, nil)
+		rc, err := c.SubscribeWithReconnect(context.Background(), Filters{Slots: map[string]*geyserpb.SubscribeRequestFilterSlots{"s": {}}}, h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(4 * time.Second)
+		rc.Close()
+		waitDone(t, rc)
+		third := map[int]string{0: "wait 4s", 1: "wait 2s"}[updates]
+		got := strings.Join(events()[:min(9, len(events()))], ", ")
+		if n := len(f.firstRequests()); n > 3+updates || got != "connected, reseed, read, connected, wait 2s, reseed, read, connected, "+third {
+			t.Errorf("%d updates each: %d subscribes in 4 s: %s", updates, n, got)
+		}
+	}
+}
+
 func TestARetryWaitsTheTableThenResumesFromTheLastSlotOrReseeds(t *testing.T) {
 	unavailable := func(slot uint64) func(grpc.ServerStream) error {
 		return func(s grpc.ServerStream) error {

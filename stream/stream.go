@@ -92,6 +92,7 @@ type Client struct {
 	// Swappable for tests.
 	sleep     func(context.Context, time.Duration) error
 	random    func() float64
+	now       func() time.Time
 	pingEvery time.Duration
 }
 
@@ -159,7 +160,7 @@ func Connect(apiKey string, opts *Options) (*Client, error) {
 		return nil, newError("request", codes.InvalidArgument, err.Error(), err)
 	}
 	closed, closeFn := context.WithCancel(context.Background())
-	return &Client{conn: conn, key: &key, closed: closed, close: closeFn, sleep: sleepContext, random: rand.Float64, pingEvery: pingEvery}, nil
+	return &Client{conn: conn, key: &key, closed: closed, close: closeFn, sleep: sleepContext, random: rand.Float64, now: time.Now, pingEvery: pingEvery}, nil
 }
 
 // Format prints the client with its key as a placeholder.
@@ -459,10 +460,11 @@ func slotOf(u *geyserpb.SubscribeUpdate) (uint64, bool) {
 }
 
 // SubscribeWithReconnect keeps a stream with a fixed filter set alive by the published table: a stop status ends it,
-// OUT_OF_RANGE re-seeds and subscribes again at once, anything else waits max(table, backoff) plus up to 1 s of
-// jitter, the backoff doubling from 2 s to 30 s and resetting after data. After the wait, at processed commitment
-// and with a slot seen, it reads SubscribeReplayInfo and resumes from the last slot when the floor allows, else
-// re-seeds (an answer with no first_available retains nothing to replay). It pings inside the stream every 10 s with at most one ping unanswered.
+// OUT_OF_RANGE re-seeds and subscribes again at once, and when it comes again within 30 s, after a wait. Anything else
+// waits. The wait is max(table, backoff) plus up to 1 s of jitter, the backoff doubling from 2 s to 30 s and resetting
+// after data. After the wait for anything else, at processed commitment and with a slot seen, it reads
+// SubscribeReplayInfo and resumes from the last slot when the floor allows, else re-seeds (an answer with no
+// first_available retains nothing to replay). It pings inside the stream every 10 s with at most one ping unanswered.
 func (c *Client) SubscribeWithReconnect(ctx context.Context, f Filters, h Handlers) (*Reconnecting, error) {
 	base, err := BuildRequest(f)
 	if err != nil {
@@ -490,7 +492,9 @@ func (c *Client) SubscribeWithReconnect(ctx context.Context, f Filters, h Handle
 		req := base
 		backoff := 2 * time.Second
 		attempt := 0
+		gaps := 0 // in a row, on streams that ran for less than 30 s
 		for ctx.Err() == nil {
+			opened := c.now()
 			gotData, recvErr, trailer := c.runOnce(ctx, req, base, attempt, h, status, &lastSlot)
 			if ctx.Err() != nil {
 				break
@@ -507,17 +511,26 @@ func (c *Client) SubscribeWithReconnect(ctx context.Context, f Filters, h Handle
 				backoff, attempt = 2*time.Second, 0
 			}
 			attempt++
+			if c.now().Sub(opened) >= 30*time.Second {
+				gaps = 0
+			}
+			if info.Action == ActionReseed {
+				gaps++
+			}
+			if info.Action != ActionReseed || gaps > 1 {
+				delay := max(info.RetryAfter, backoff) + time.Duration(c.random()*float64(time.Second))
+				backoff = min(30*time.Second, backoff*2)
+				status(Status{Type: "retry", Err: e, Delay: delay, Attempt: attempt})
+				if c.sleep(ctx, delay) != nil {
+					break
+				}
+			}
+			// One gap subscribes again at once. The next in a row waited above, so the state is read right before going live.
 			if info.Action == ActionReseed {
 				status(Status{Type: "reseed", Err: e, FromSlot: lastSlot})
 				reseed(lastSlot)
 				req = withoutFromSlot(base)
 				continue
-			}
-			delay := max(info.RetryAfter, backoff) + time.Duration(c.random()*float64(time.Second))
-			backoff = min(30*time.Second, backoff*2)
-			status(Status{Type: "retry", Err: e, Delay: delay, Attempt: attempt})
-			if c.sleep(ctx, delay) != nil {
-				break
 			}
 			req = withoutFromSlot(base)
 			// A stream that ended may have a gap (skill.md): resume from the last slot while the replay still holds it,
