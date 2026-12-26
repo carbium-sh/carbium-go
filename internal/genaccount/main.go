@@ -176,6 +176,10 @@ type Op struct {
 	verb, path string
 }
 
+// kept holds the fields published narrower than the description has them now: a wider Go type breaks callers, so it
+// waits for the next breaking version. A null still decodes, into "".
+var kept = map[string]goType{"usage.QuotePeak.at": {expr: "string", stringish: true}}
+
 type gen struct {
 	schemas map[string]*Schema
 	decls   map[string]string
@@ -183,6 +187,7 @@ type gen struct {
 	errs    []string
 	request bool            // typing a request body: an optional string becomes a pointer, so "" can be sent
 	sides   map[string]bool // type name -> declared on the request side
+	kept    map[string]bool // the entries of kept that were found
 }
 
 func (g *gen) fail(f string, a ...any) { g.errs = append(g.errs, fmt.Sprintf(f, a...)) }
@@ -217,7 +222,7 @@ func run(path string) ([]byte, error) {
 	if err := json.Unmarshal(b, &doc); err != nil {
 		return nil, err
 	}
-	g := &gen{schemas: doc.Components.Schemas, decls: map[string]string{}, sides: map[string]bool{}}
+	g := &gen{schemas: doc.Components.Schemas, decls: map[string]string{}, sides: map[string]bool{}, kept: map[string]bool{}}
 	ops := map[string]*Op{}
 	for p, verbs := range doc.Paths {
 		for verb, raw := range verbs {
@@ -267,6 +272,11 @@ func run(path string) ([]byte, error) {
 		}
 		g.method(&methods, m, op)
 		fmt.Fprintf(&routes, "\t{Client: %q, Group: %q, Name: %q, Verb: %q, Path: %q, Scope: %q},\n", m.client, m.group, m.name, op.verb, op.path, op.Scope)
+	}
+	for field := range kept {
+		if !g.kept[field] {
+			g.fail("kept names no field %s", field)
+		}
 	}
 	if len(g.errs) > 0 {
 		sort.Strings(g.errs)
@@ -494,6 +504,9 @@ func (g *gen) structDecl(s *Schema, path, hint string) goType {
 	for _, name := range s.Properties.Names {
 		sub := s.Properties.By[name]
 		t := g.typ(sub, path+"."+name, hint+pascal(name), name)
+		if k, ok := kept[path+"."+name]; ok {
+			t, g.kept[path+"."+name] = k, true
+		}
 		expr, tag := t.expr, name
 		if !slices.Contains(s.Required, name) {
 			tag += ",omitempty"

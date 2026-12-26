@@ -279,6 +279,9 @@ Latency, Quote), `Account` (Get, Balance, Invoices, Payments, Modules, CryptoInt
 `Reveal` returns it. `account.Session` and the sign-in functions cover the dashboard session calls. Payments, plan
 changes and closing the account stay on the dashboard.
 
+`Usage.Quote` with `Group: "key"` answers one line per day, service key and kind of call: `KeyID` says which key used the
+quotes, `FailedBy` why calls failed (`lamports_short: 19`). `KeyID` is nil for a key rotated or deleted since.
+
 ## DCA API
 
 ```go
