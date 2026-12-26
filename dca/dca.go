@@ -106,7 +106,7 @@ type QuoteRequest struct {
 	Amount      U64
 	SlippageBps *uint32
 	Owner       string
-	// Certified is accepted and changes nothing.
+	// Certified is accepted: a quote with it needs Cycles and Owner, and it changes nothing else.
 	Certified bool
 	// Cycles is the number of buys. With Owner, the answer's Cost then counts the SOL deposit on the DCA's own signer;
 	// without either of them the API leaves the deposit out and says nothing. With SOL as the input there is no Cost.
@@ -419,6 +419,9 @@ func refuse(method, message string) error {
 
 // Quote calls GET /quote: the price of one buy, the fee rate and the owner's limits.
 func (c *Client) Quote(ctx context.Context, req QuoteRequest) (*Quote, error) {
+	if req.Certified && (req.Cycles == 0 || req.Owner == "") {
+		return nil, refuse("quote", "Certified needs Cycles and Owner: without them the answer leaves the signer's deposit out")
+	}
 	q := url.Values{"inputMint": {req.InputMint}, "outputMint": {req.OutputMint}, "amount": {strconv.FormatUint(uint64(req.Amount), 10)}}
 	if req.SlippageBps != nil {
 		q.Set("slippageBps", strconv.FormatUint(uint64(*req.SlippageBps), 10))

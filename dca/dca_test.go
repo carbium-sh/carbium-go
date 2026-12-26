@@ -298,6 +298,11 @@ func TestADcaOpensWithASignerOfItsOwnAndAQuoteCarriesTheNumberOfBuys(t *testing.
 	if err != nil || resumed.Signer == nil || resumed.Signer.Address != "s" {
 		t.Fatalf("%+v %v", resumed, err)
 	}
+	for _, short := range []QuoteRequest{{Certified: true, Owner: "o"}, {Certified: true, Cycles: 2}} {
+		if _, err := c.Quote(ctx, short); err == nil || !strings.Contains(err.Error(), "Certified needs Cycles and Owner") {
+			t.Errorf("%+v: %v", short, err)
+		}
+	}
 	for _, more := range []QuoteRequest{{Cycles: 1000}, {Cycles: 1000, Certified: true}, {}} {
 		more.InputMint, more.OutputMint, more.Amount, more.Owner = "a", "b", 5, "o"
 		if q, err := c.Quote(ctx, more); err != nil || q.Cost == nil {
