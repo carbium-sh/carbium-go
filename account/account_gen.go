@@ -413,6 +413,7 @@ type UsageQuoteQuery struct {
 	From  string
 	To    string
 	KeyID *int64
+	Group string
 }
 
 // UsageQuoteUsage is the description's usage.QuoteUsage.
@@ -438,11 +439,14 @@ type UsageQuoteLine struct {
 	Calls          int64              `json:"calls"`
 	Failed         int64              `json:"failed"`
 	Refused        *int64             `json:"refused"`
+	FailedBy       map[string]float64 `json:"failed_by"`
 	RefusedBy      map[string]float64 `json:"refused_by"`
 	CreditsCharged int64              `json:"credits_charged"`
 	RespBytes      int64              `json:"resp_bytes"`
 	P50Ms          *float64           `json:"p50_ms"`
 	P99Ms          *float64           `json:"p99_ms"`
+	UtcDay         string             `json:"utc_day,omitempty"`
+	KeyID          *int64             `json:"key_id,omitempty"`
 }
 
 // UsageQuotePeak is the description's usage.QuotePeak.
@@ -1031,6 +1035,9 @@ func (g *Usage) Quote(ctx context.Context, q UsageQuoteQuery) (*UsageQuoteUsage,
 		}
 		if q.KeyID != nil {
 			v.Set("key_id", strconv.FormatInt(*q.KeyID, 10))
+		}
+		if q.Group != "" {
+			v.Set("group", q.Group)
 		}
 	}
 	out, err := send[UsageQuoteUsage](ctx, d, "usage.Quote", http.MethodGet, "/v1/usage/quote", v, nil, 0)

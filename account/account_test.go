@@ -423,8 +423,35 @@ func TestQuoteUsageReadsRefusedByRespBytesPeakAndPlanAndTheBalanceUnlimited(t *t
 	if err != nil || q.Lines[0].RefusedBy["rate"] != 3 || q.Peak == nil || q.Peak.At != "" || q.Peak.TriedRPS != 3 || q.Plan == nil || q.Plan.Name != "free" || q.Plan.RPS != nil {
 		t.Fatalf("%+v %v", q, err)
 	}
+	if l := q.Lines[0]; l.FailedBy != nil || l.UtcDay != "" || l.KeyID != nil { // an older answer has none of the three
+		t.Fatalf("%+v", l)
+	}
 	b, err := c.Account.Balance(ctx)
 	if err != nil || b.Unlimited == nil || !*b.Unlimited {
 		t.Fatalf("%+v %v", b, err)
+	}
+	if got := s.seen()[0].path; got != "/v1/usage/quote" {
+		t.Fatalf("an empty query was sent as %s", got)
+	}
+}
+
+// With Group "key" every line names its day and key and why calls failed; a nil KeyID is a key rotated or deleted since,
+// and two such keys can give two lines alike.
+func TestQuoteUsageByKeyReadsTheDayTheKeyAndWhyCallsFailed(t *testing.T) {
+	line := `{"method":"quote","upstream":"cquote","calls":40,"failed":19,"refused":null,"failed_by":{"lamports_short":19},"refused_by":{},"credits_charged":0,"resp_bytes":9,"p50_ms":4.1,"p99_ms":9,"utc_day":"2026-12-26","key_id":`
+	s := serve(t, answer{status: 200, body: `{"hours_span":24,"hours_known":24,"unknown":[],"lines":[` + line + `609},` + line + `null},` + line + `null}],"peak":null,"plan":null}`})
+	c, _ := New(acctKey, &Options{BaseURL: s.srv.URL})
+	q, err := c.Usage.Quote(context.Background(), UsageQuoteQuery{From: "2026-12-26", To: "2026-12-26", Group: "key"})
+	if err != nil || len(q.Lines) != 3 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	if got := s.seen()[0].path; got != "/v1/usage/quote?from=2026-12-26&group=key&to=2026-12-26" {
+		t.Fatal(got)
+	}
+	if l := q.Lines[0]; l.UtcDay != "2026-12-26" || l.KeyID == nil || *l.KeyID != 609 || l.FailedBy["lamports_short"] != 19 {
+		t.Fatalf("%+v", l)
+	}
+	if q.Lines[1].KeyID != nil || q.Lines[2].KeyID != nil || q.Lines[2].UtcDay != "2026-12-26" {
+		t.Fatalf("%+v", q.Lines[1:])
 	}
 }
