@@ -298,9 +298,8 @@ kind `dca` with the API's `err` string as `ErrorCode`.
 
 Every new DCA has a signer of its own. The opening's answer names it in `Signer`, and the opening puts a small SOL deposit
 on it, `Cost["signerDeposit"]`, which pays the network fee of each buy; what is left comes back when the DCA ends. On
-`Quote`, set `Certified` with `Cycles` and `Owner`: without `Certified`, `Cost` leaves the deposit out. Verify the signer
-before the owner signs, with `keeperOf` in the DCA guide's [check.mjs](https://carbium.io/docs/dca/check.mjs). On `Open`,
-`Certified` is still accepted and changes nothing.
+`Quote`, `Cycles` with `Owner` counts the deposit in `Cost`. Verify the signer before the owner signs, with `keeperOf` in
+the DCA guide's [check.mjs](https://carbium.io/docs/dca/check.mjs). `Certified` is still accepted and changes nothing.
 
 ## Token API
 

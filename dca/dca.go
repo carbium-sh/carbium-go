@@ -106,10 +106,11 @@ type QuoteRequest struct {
 	Amount      U64
 	SlippageBps *uint32
 	Owner       string
-	// Certified counts the SOL deposit on the DCA's own signer in the answer's Cost. It needs Owner and Cycles, the number
-	// of buys: without them the API leaves the deposit out and says nothing. With SOL as the input there is no Cost.
+	// Certified is accepted and changes nothing.
 	Certified bool
-	Cycles    uint32
+	// Cycles is the number of buys. With Owner, the answer's Cost then counts the SOL deposit on the DCA's own signer;
+	// without either of them the API leaves the deposit out and says nothing. With SOL as the input there is no Cost.
+	Cycles uint32
 }
 
 // OpenRequest builds an open. Set exactly one of AmountPerCycle and TotalAmount, and exactly one of IntervalSecs
@@ -133,8 +134,7 @@ type OpenRequest struct {
 	// token, not base units; it holds no fraction, so set a price like 0.0014 with MinOutE6. At most one of them.
 	MinOutE6 *U64 `json:"minOutE6,omitempty"`
 	MaxPrice *U64 `json:"maxPrice,omitempty"`
-	// Certified gives the DCA a signer of its own, with a small SOL deposit on it; without it Carbium's keeper sends the
-	// buys. Set it once your check verifies the answer's Signer (keeperOf in the DCA guide's check.mjs).
+	// Certified is accepted and changes nothing: every new DCA has a signer of its own, with a small SOL deposit on it.
 	Certified bool `json:"certified,omitempty"`
 }
 
@@ -203,9 +203,9 @@ type Build struct {
 	Blockhash            string                     `json:"blockhash"`
 	LastValidBlockHeight U64                        `json:"last_valid_block_height"`
 	Position             string                     `json:"position"`
-	Cost                 map[string]json.RawMessage `json:"cost"` // lamports; signerDeposit on a certified open
+	Cost                 map[string]json.RawMessage `json:"cost"` // lamports; signerDeposit on an open
 	Summary              map[string]json.RawMessage `json:"summary"`
-	// Signer is set on a certified open, and on an update that leaves such a DCA running.
+	// Signer is set on an open, and on an update that leaves a DCA with a signer of its own running.
 	Signer *Signer `json:"signer,omitempty"`
 }
 
@@ -419,9 +419,6 @@ func refuse(method, message string) error {
 
 // Quote calls GET /quote: the price of one buy, the fee rate and the owner's limits.
 func (c *Client) Quote(ctx context.Context, req QuoteRequest) (*Quote, error) {
-	if req.Certified && (req.Cycles == 0 || req.Owner == "") {
-		return nil, refuse("quote", "Certified needs Cycles and Owner: without them the answer leaves the signer's deposit out")
-	}
 	q := url.Values{"inputMint": {req.InputMint}, "outputMint": {req.OutputMint}, "amount": {strconv.FormatUint(uint64(req.Amount), 10)}}
 	if req.SlippageBps != nil {
 		q.Set("slippageBps", strconv.FormatUint(uint64(*req.SlippageBps), 10))
@@ -431,6 +428,8 @@ func (c *Client) Quote(ctx context.Context, req QuoteRequest) (*Quote, error) {
 	}
 	if req.Certified {
 		q.Set("certified", "true")
+	}
+	if req.Cycles != 0 {
 		q.Set("cycles", strconv.FormatUint(uint64(req.Cycles), 10))
 	}
 	return call[Quote](ctx, c, "quote", http.MethodGet, "/quote", q, nil)

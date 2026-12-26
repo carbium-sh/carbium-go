@@ -268,12 +268,13 @@ func TestSendCarriesOnlyTheDocumentedFields(t *testing.T) {
 	}
 }
 
-func TestADcaOpensWithASignerOfItsOwnOnlyWhenTheCallerAsks(t *testing.T) {
+// The quote dropped Cycles without Certified, and its cost lacked the signer's deposit.
+func TestADcaOpensWithASignerOfItsOwnAndAQuoteCarriesTheNumberOfBuys(t *testing.T) {
 	plain := `{"ok":true,"txn_base64":"AQ==","blockhash":"h","last_valid_block_height":"5","position":"p","cost":{"feeLamports":"5000"},"summary":{},"authority":"a","escrowAccount":"e","index":0,"plan":{}}`
 	own := strings.Replace(plain, `"feeLamports":"5000"}`, `"feeLamports":"5000","signerDeposit":"2703025"},"signer":{"address":"s","certificate":"Y2VydA=="}`, 1)
 	quote := `{"ok":true,"cost":{"requiredLamports":"9954495","heldLamports":"1"}}`
 	debts := `{"ok":true,"owner":"o","next":null,"positions":[{"middleDebt":{"payer":"s","owed":"2039280"}},{"middleDebt":null},{}]}`
-	s := planted.Start(t, planted.Answer{Body: own}, planted.Answer{Body: plain}, planted.Answer{Body: own}, planted.Answer{Body: quote}, planted.Answer{Body: debts})
+	s := planted.Start(t, planted.Answer{Body: own}, planted.Answer{Body: plain}, planted.Answer{Body: own}, planted.Answer{Body: quote}, planted.Answer{Body: quote}, planted.Answer{Body: quote}, planted.Answer{Body: debts})
 	c, err := New(&Options{BaseURL: s.URL})
 	if err != nil {
 		t.Fatal(err)
@@ -282,28 +283,26 @@ func TestADcaOpensWithASignerOfItsOwnOnlyWhenTheCallerAsks(t *testing.T) {
 	req := OpenRequest{Owner: "o", InputMint: "a", OutputMint: "b", Cycles: 2, AmountPerCycle: &per, IntervalSecs: &secs}
 	certified := req
 	certified.Certified = true
-	built, err := c.Open(ctx, certified)
+	built, err := c.Open(ctx, req)
 	if err != nil || built.Signer == nil || *built.Signer != (Signer{"s", "Y2VydA=="}) || string(built.Cost["signerDeposit"]) != `"2703025"` {
 		t.Fatalf("%+v %v", built, err)
 	}
-	built, err = c.Open(ctx, req)
+	built, err = c.Open(ctx, certified)
 	if err != nil || built.Signer != nil {
 		t.Fatalf("%+v %v", built, err)
 	}
 	if out, _ := json.Marshal(built.Build); strings.Contains(string(out), "signer") {
-		t.Errorf("a plain build names a signer: %s", out)
+		t.Errorf("an answer without a signer names one: %s", out)
 	}
 	resumed, err := c.Update(ctx, UpdateRequest{Owner: "o", Position: "p", Paused: &resume})
 	if err != nil || resumed.Signer == nil || resumed.Signer.Address != "s" {
 		t.Fatalf("%+v %v", resumed, err)
 	}
-	for _, short := range []QuoteRequest{{Certified: true, Owner: "o"}, {Certified: true, Cycles: 2}} {
-		if _, err := c.Quote(ctx, short); err == nil || !strings.Contains(err.Error(), "Certified needs Cycles and Owner") {
-			t.Errorf("%+v: %v", short, err)
+	for _, more := range []QuoteRequest{{Cycles: 1000}, {Cycles: 1000, Certified: true}, {}} {
+		more.InputMint, more.OutputMint, more.Amount, more.Owner = "a", "b", 5, "o"
+		if q, err := c.Quote(ctx, more); err != nil || q.Cost == nil {
+			t.Fatal(q, err)
 		}
-	}
-	if q, err := c.Quote(ctx, QuoteRequest{InputMint: "a", OutputMint: "b", Amount: 5, Owner: "o", Certified: true, Cycles: 1000}); err != nil || q.Cost == nil {
-		t.Fatal(q, err)
 	}
 	positions, err := c.Positions(ctx, "o", "")
 	if err != nil {
@@ -319,10 +318,15 @@ func TestADcaOpensWithASignerOfItsOwnOnlyWhenTheCallerAsks(t *testing.T) {
 	}
 	seen := s.Seen()
 	body := `{"owner":"o","inputMint":"a","outputMint":"b","cycles":2,"amountPerCycle":"5","intervalSecs":60`
-	if string(seen[0].Body) != body+`,"certified":true}` || string(seen[1].Body) != body+"}" {
+	if string(seen[0].Body) != body+"}" || string(seen[1].Body) != body+`,"certified":true}` {
 		t.Errorf("%s\n%s", seen[0].Body, seen[1].Body)
 	}
-	if len(seen) != 5 || seen[3].Path != "/quote?amount=5&certified=true&cycles=1000&inputMint=a&outputMint=b&owner=o" {
-		t.Errorf("%d requests, quote %s", len(seen), seen[3].Path)
+	if len(seen) != 7 {
+		t.Fatalf("%d requests, want 7", len(seen))
+	}
+	for i, more := range []string{"&cycles=1000", "&certified=true&cycles=1000", ""} {
+		if want := "/quote?amount=5" + more + "&inputMint=a&outputMint=b&owner=o"; seen[3+i].Path != want {
+			t.Errorf("quote %s, want %s", seen[3+i].Path, want)
+		}
 	}
 }
