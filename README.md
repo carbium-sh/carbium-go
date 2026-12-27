@@ -111,6 +111,16 @@ the minimum and nothing else of yours falls. The TypeScript SDK's `swapRefusals`
 checks and are the reference for the byte layout:
 https://github.com/carbium-sh/carbium-js/blob/main/packages/sdk/src/swap-check.ts
 
+A swap your app pays for, on any pair: `c.SwapSponsored(ctx, carbium.SwapParams{QuoteID: q.QuoteID, UserPubkey: user},
+app)` names your app's own wallet as payer. It covers the network fee and the rent of every account the swap leaves
+open and is not paid back; the user needs no SOL beyond the SOL they sell. The answer says what that can cost the
+payer: `NetworkFeeLamports`, `LendLamports` (what the router borrows from it inside the swap), `PayerAccounts` (each
+account it opens, the user's from then on) and `PayerMaxLamports`, all of it together. The payer signs key 0, the user
+key 1, over the same bytes. This module does not check the transaction: before either signs, run the TypeScript SDK's
+two checks on it with `feePayer` and `repaid: false`, or the list under "Fee payer" in
+https://carbium.sh/skill/quote.md. The code `fee_payer_short` means the payer holds too little SOL: fund it, then ask
+again.
+
 A quote also takes an account cap (the transaction loads, or the router instruction lists, at most this many) and your own integrator fee:
 
 ```go

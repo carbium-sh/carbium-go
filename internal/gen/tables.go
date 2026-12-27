@@ -29,6 +29,18 @@ var overrides = map[string]handType{
 	"TransactionWithMeta.version":             {goType{expr: "TxVersion", stringish: true}, "73c919733791fbfc"},
 	"Block.transactions[].version":            {goType{expr: "TxVersion", stringish: true}, "73c919733791fbfc"},
 	"TransactionsForAddress.data[]|1.version": {goType{expr: "TxVersion", stringish: true}, "73c919733791fbfc"},
+	// The object form of fee_payer is SwapSponsored's alone (swap_sponsored.go), so FeePayer stays the string pointer callers set.
+	"SwapParams.fee_payer": {goType{expr: "*string", nilable: true}, "75a5d0b7b4994c7d"},
+}
+
+// apart are the fields swap_sponsored.go holds instead of their generated struct, with the shape it reads: with them, a Swap
+// would no longer compare with ==.
+var apart = map[string]string{
+	"Swap.repaid":             "fd6a0e07b2b91168",
+	"Swap.networkFeeLamports": "00404e686415370f",
+	"Swap.lendLamports":       "00404e686415370f",
+	"Swap.payerMaxLamports":   "00404e686415370f",
+	"Swap.payerAccounts":      "c779a0ae75300c11",
 }
 
 // typeNames name an inline schema where the name made from its path reads badly.

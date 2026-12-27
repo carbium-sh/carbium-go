@@ -259,6 +259,11 @@ func generate(specPath, servedPath string) ([]byte, error) {
 			g.fail("override %q matches no schema in the spec", path)
 		}
 	}
+	for path := range apart {
+		if !g.usedOver[path] {
+			g.fail("field apart %q matches no field in the spec", path)
+		}
+	}
 	for path := range typeNames {
 		if !g.usedName[path] {
 			g.fail("type name entry %q matches no inline schema in the spec", path)
@@ -725,6 +730,11 @@ func (g *gen) structDecl(s *Schema, path, hint string, branches []*Schema, note 
 					break
 				}
 			}
+		}
+		if shp, ok := apart[subPath]; ok {
+			g.usedOver[subPath] = true
+			g.checkShape("field apart "+subPath, sub, shp)
+			continue
 		}
 		t := g.typ(sub, subPath, hint+pascal(name))
 		field := pascal(name)
