@@ -88,7 +88,8 @@ func decideRetry(rc retryContext) *retryPlan {
 		}
 		switch rc.code {
 		case -32602:
-			if strings.HasPrefix(msg, "the walk read no history") {
+			// the same words with a token filter named stay true on every try
+			if strings.HasPrefix(msg, "the walk read no history") && !strings.HasPrefix(msg, "the walk read no history: a token filter") {
 				return standardPlan
 			}
 			return nil

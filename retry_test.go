@@ -857,6 +857,8 @@ func TestDecideRetryRows(t *testing.T) {
 		{retryContext{method: "getSlot", httpStatus: 504}, withAttempts(standardPlan, 2)},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32005, hasCode: true, data: data(`{"reason":"X"}`)}, nil},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32602, hasCode: true, message: "the walk read no history yet"}, standardPlan},
+		{retryContext{method: "getTransactionsForAddress", httpStatus: 200, code: -32602, hasCode: true, message: "the walk read no history: the validator answered no page within the walk's time budget, or answered an error. Retry; if it persists, check the address and paginationToken"}, standardPlan},
+		{retryContext{method: "getTransactionsForAddress", httpStatus: 200, code: -32602, hasCode: true, message: "the walk read no history: a token filter's pages come from the address history index, and it has none for this request. Check the address, the commitment (confirmed or finalized) and the paginationToken, which is a signature an earlier page of this method returned"}, nil},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32602, hasCode: true, message: "bad"}, nil},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32016, hasCode: true, data: data(`{"contextSlot":100}`), minContextSlot: &mcs}, &retryPlan{base: ms(1100), cap: ms(1100), maxAttempts: 4}},
 		{retryContext{method: "getSlot", httpStatus: 200, code: -32016, hasCode: true}, &retryPlan{base: ms(250), cap: ms(250), maxAttempts: 4}},

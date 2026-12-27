@@ -162,8 +162,8 @@ not waited for: the error comes back at once with it in `RetryAfter`; at most 4 
 says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s
 that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not
 configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits exhausted), 403, bad params
-(apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and
-every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
+(apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried unless it names a
+token filter: then check the address, the commitment and the pagination token), unknown methods and every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
 lowers the attempt count. Each attempt times out after 100 s by default. In a batch, only an element that failed with
 `HISTORY_INDEX_UNAVAILABLE` or `das upstream timed out` is sent again, within the same attempts and never when the batch
 holds a `sendTransaction`; every other element's error comes back as it is.
