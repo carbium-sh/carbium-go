@@ -268,6 +268,27 @@ unary calls (`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashVali
 `SubscribeReplayInfo`) are on the same client. The `geyserpb` types are generated from the upstream Yellowstone protos
 (Apache-2.0, see `stream/NOTICE`).
 
+## Carbon Quotes (the quote plane over gRPC)
+
+`Quote`, `Swap`, `Prices` and `Health` can go over one gRPC connection to `services.carbium.sh:2053` in place of HTTP. One
+line changes; the methods, params, answers, errors and retries stay the same. It is a module of its own too:
+`go get github.com/carbium-sh/carbium-go/quotes`.
+
+```go
+import "github.com/carbium-sh/carbium-go/quotes"
+
+c, err := carbium.NewClient(os.Getenv("CARBIUM_KEY"), &carbium.Options{HTTPClient: quotes.HTTPClient()})
+q, err := c.Quote(ctx, carbium.QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn: "100000000", SlippageBps: 50})
+```
+
+Make the client once and share it: it holds the connection. Every other method and every batch goes over HTTP as before,
+and so does a call with a param the contract does not carry as it is written, such as `IntegratorFeeBps`, which this client
+sends as text. With `Options.Endpoint` set to another host nothing goes over gRPC, so a key stays with the host it was
+given for; `quotes.Transport` takes a gRPC `Endpoint` of your own (a local stand-in, say) and the `Base` transport for the
+rest. The messages come from `spec/quotes.proto`, the contract at
+https://carbium.sh/proto/carbium/quotes/v1/quotes.proto, under a private proto name, so your own generated copy fits in the
+same program.
+
 ## Webhooks
 
 ```go

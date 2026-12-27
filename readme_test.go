@@ -41,8 +41,8 @@ func reloadOverRPC()      {}
 
 var goBlock = regexp.MustCompile("(?ms)^```go\n(.*?)^```")
 
-// readmeModule writes every go block of readme into dir as a module that uses this module and the stream module as
-// they are here: a whole program as it is, and each fragment as the body of a function in a package of its own, with
+// readmeModule writes every go block of readme into dir as a module that uses this module and the stream and quotes modules
+// as they are here: a whole program as it is, and each fragment as the body of a function in a package of its own, with
 // its imports, the quick start's and the prelude's names. It returns the number of blocks.
 func readmeModule(t *testing.T, readme []byte, dir string) int {
 	t.Helper()
@@ -60,7 +60,7 @@ func readmeModule(t *testing.T, readme []byte, dir string) int {
 		}
 	}
 	var sums []byte
-	for _, f := range []string{"go.sum", "stream/go.sum"} {
+	for _, f := range []string{"go.sum", "stream/go.sum", "quotes/go.sum"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
@@ -68,8 +68,8 @@ func readmeModule(t *testing.T, readme []byte, dir string) int {
 		sums = append(sums, b...)
 	}
 	write("go.sum", string(sums))
-	write("go.mod", fmt.Sprintf("module readme\n\ngo 1.26.0\n\nrequire (\n\tgithub.com/carbium-sh/carbium-go v0.0.0\n\tgithub.com/carbium-sh/carbium-go/stream v0.0.0\n)\n\n"+
-		"replace github.com/carbium-sh/carbium-go => %q\n\nreplace github.com/carbium-sh/carbium-go/stream => %q\n", root, filepath.Join(root, "stream")))
+	write("go.mod", fmt.Sprintf("module readme\n\ngo 1.26.0\n\nrequire (\n\tgithub.com/carbium-sh/carbium-go v0.0.0\n\tgithub.com/carbium-sh/carbium-go/stream v0.0.0\n\tgithub.com/carbium-sh/carbium-go/quotes v0.0.0\n)\n\n"+
+		"replace github.com/carbium-sh/carbium-go => %q\n\nreplace github.com/carbium-sh/carbium-go/stream => %q\n\nreplace github.com/carbium-sh/carbium-go/quotes => %q\n", root, filepath.Join(root, "stream"), filepath.Join(root, "quotes")))
 	blocks := goBlock.FindAllSubmatchIndex(readme, -1)
 	for _, m := range blocks {
 		line := bytes.Count(readme[:m[2]], []byte("\n")) + 1 // the block's first line in README.md
