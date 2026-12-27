@@ -17,7 +17,7 @@ import (
 )
 
 // Version is this module's version, sent in the solana-client header.
-const Version = "0.2.7"
+const Version = "0.2.8"
 
 // DefaultEndpoint is where the client sends calls unless Options.Endpoint says otherwise.
 const DefaultEndpoint = "https://services.carbium.sh"
