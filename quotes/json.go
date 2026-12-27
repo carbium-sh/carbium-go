@@ -32,10 +32,10 @@ func readCall(body []byte) *call {
 	switch string(r["method"]) {
 	case `"quote"`:
 		in := &quotespb.QuoteRequest{
-			SrcMint: need(p, p.text("src_mint")), DstMint: need(p, p.text("dst_mint")), AmountIn: need(p, p.amount("amount_in")),
+			SrcMint: need(p, p.text("src_mint")), DstMint: need(p, p.text("dst_mint")), AmountIn: need(p, p.digits("amount_in", 1, math.MaxUint64)),
 			SlippageBps: proto.Uint32(need(p, p.small("slippage_bps", 5000))), Dex: p.dex(),
 			TxVersion: p.small("txVersion", 1), SwapTag: p.small("swapTag", 1), MaxAccounts: p.whole("maxAccounts", math.MaxUint64),
-			IntegratorFeeBps: p.small("integrator_fee_bps", 5000), IntegratorFeeAccount: p.text("integrator_fee_account"),
+			IntegratorFeeBps: narrow(p.digits("integrator_fee_bps", 0, 5000)), IntegratorFeeAccount: p.text("integrator_fee_account"),
 			UserPubkey: p.text("user_pubkey"), Usd: p.flag("usd"), Xmm: p.small("xmm", 1),
 		}
 		out := new(quotespb.QuoteResponse)
@@ -122,26 +122,28 @@ func (p *params) whole(name string, most uint64) *uint64 {
 	return &n
 }
 
-func (p *params) small(name string, most uint32) *uint32 {
-	n := p.whole(name, uint64(most))
+func (p *params) small(name string, most uint64) *uint32 { return narrow(p.whole(name, most)) }
+
+// narrow is n as the contract's smaller type; its range is checked already.
+func narrow(n *uint64) *uint32 {
 	if n == nil {
 		return nil
 	}
 	return proto.Uint32(uint32(*n))
 }
 
-// amount reads a number from 1, or its digits as text.
-func (p *params) amount(name string) *uint64 {
+// digits reads a number from least to most, or the same as text of its digits without a leading zero.
+func (p *params) digits(name string, least, most uint64) *uint64 {
 	raw, ok := p.take(name)
 	if !ok {
 		return nil
 	}
-	digits := string(raw)
+	text := string(raw)
 	if raw[0] == '"' {
-		_ = json.Unmarshal(raw, &digits)
+		_ = json.Unmarshal(raw, &text)
 	}
-	n, err := strconv.ParseUint(digits, 10, 64)
-	if err != nil || digits[0] == '0' {
+	n, err := strconv.ParseUint(text, 10, 64)
+	if err != nil || n < least || n > most || (text[0] == '0' && text != "0") {
 		p.unfit = true
 	}
 	return &n

@@ -282,8 +282,8 @@ q, err := c.Quote(ctx, carbium.QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn
 ```
 
 Make the client once and share it: it holds the connection. Every other method and every batch goes over HTTP as before,
-and so does a call with a param the contract does not carry as it is written, such as `IntegratorFeeBps`, which this client
-sends as text. With `Options.Endpoint` set to another host nothing goes over gRPC, so a key stays with the host it was
+and so does a call with a param the contract does not carry as it is written, such as the older name `Dexes`. With
+`Options.Endpoint` set to another host nothing goes over gRPC, so a key stays with the host it was
 given for; `quotes.Transport` takes a gRPC `Endpoint` of your own (a local stand-in, say) and the `Base` transport for the
 rest. The messages come from `spec/quotes.proto`, the contract at
 https://carbium.sh/proto/carbium/quotes/v1/quotes.proto, under a private proto name, so your own generated copy fits in the
