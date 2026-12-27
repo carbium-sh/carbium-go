@@ -71,8 +71,8 @@ func TestSwapSponsoredSendsAPayerThatIsNotRepaidAndReadsBackWhatItCanCost(t *tes
 	if _, err := c.SwapSponsored(ctx, ask, sponsorKey); !errors.As(err, &e) || e.Kind != KindRequest {
 		t.Fatalf("%v", err)
 	}
-	want := `{"quote_id":"q","user_pubkey":"` + sponsoredUser + `","fee_payer":{"key":"` + sponsorKey + `","repaid":false}}`
-	if sent := sentParams(t, p); len(sent) != 4 || sent[0] != want {
+	head, tail := `{"quote_id":"q","user_pubkey":"`+sponsoredUser+`",`, `"fee_payer":{"key":"`+sponsorKey+`","repaid":false}}`
+	if sent := sentParams(t, p); len(sent) != 4 || sent[0] != head+tail || sent[1] != head+`"compute_unit_price_micro_lamports":10000,`+tail {
 		t.Fatalf("sent %q", sent)
 	}
 }

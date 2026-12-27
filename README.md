@@ -115,11 +115,13 @@ A swap your app pays for, on any pair: `c.SwapSponsored(ctx, carbium.SwapParams{
 app)` names your app's own wallet as payer. It covers the network fee and the rent of every account the swap leaves
 open and is not paid back; the user needs no SOL beyond the SOL they sell. The answer says what that can cost the
 payer: `NetworkFeeLamports`, `LendLamports` (what the router borrows from it inside the swap), `PayerAccounts` (each
-account it opens, the user's from then on) and `PayerMaxLamports`, all of it together. The payer signs key 0, the user
-key 1, over the same bytes. This module does not check the transaction: before either signs, run the TypeScript SDK's
-two checks on it with `feePayer` and `repaid: false`, or the list under "Fee payer" in
-https://carbium.sh/skill/quote.md. The code `fee_payer_short` means the payer holds too little SOL: fund it, then ask
-again.
+token account it opens; that stays its owner's, the user or your integrator fee wallet) and `PayerMaxLamports`, all of
+it together. A user can close an account you opened and keep its rent, so limit what you pay per user. The payer signs
+key 0, the user key 1, over the same bytes. This module does not check the transaction: before either signs, run the
+TypeScript SDK's two checks on it with `feePayer` and `repaid: false`, or the list under "Fee payer" in
+https://carbium.sh/skill/quote.md. Two refusals of its own: `fee_payer_short`, the payer holds less than
+`PayerMaxLamports` and a wallet's rent minimum (fund it), or is no plain wallet; and `gasless_out_short`, the user
+would keep some SOL but less than that minimum: on a swap from SOL, sell all of it or leave the minimum.
 
 A quote also takes an account cap (the transaction loads, or the router instruction lists, at most this many) and your own integrator fee:
 
