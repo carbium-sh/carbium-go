@@ -20,6 +20,7 @@ import (
 
 	carbium "github.com/carbium-sh/carbium-go"
 	"github.com/carbium-sh/carbium-go/internal/planted"
+	"golang.org/x/net/dns/dnsmessage"
 	"golang.org/x/net/http2"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -636,11 +637,98 @@ func TestADeadConnectionEndsTheCall(t *testing.T) {
 	}
 }
 
+// The name is looked up again for every dial, so a service is found as soon as its name is.
+func TestANameThatIsBackIsFoundAgain(t *testing.T) {
+	names, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = names.Close() })
+	go func() { // every name is 127.0.0.1
+		buf := make([]byte, 1500)
+		for {
+			n, from, err := names.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var m dnsmessage.Message
+			if m.Unpack(buf[:n]) != nil {
+				continue
+			}
+			m.Response, m.Additionals = true, nil
+			if ask := m.Questions[0]; ask.Type == dnsmessage.TypeA {
+				m.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: ask.Name, Class: ask.Class}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}}}}
+			}
+			if out, err := m.Pack(); err == nil {
+				_, _ = names.WriteTo(out, from)
+			}
+		}
+	}()
+	var back atomic.Bool
+	var asked atomic.Int64 // when a name was last looked up
+	was := net.DefaultResolver
+	t.Cleanup(func() { net.DefaultResolver = was })
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		asked.Store(time.Now().UnixNano())
+		if !back.Load() {
+			return nil, errors.New("no name server")
+		}
+		return new(net.Dialer).DialContext(ctx, "udp", names.LocalAddr().String())
+	}}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	var dials atomic.Int32
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			_ = c.Close() // no TLS here: that it was reached is enough
+		}
+	}()
+	_, port, _ := net.SplitHostPort(l.Addr().String())
+	c := client(t, "", "http://127.0.0.1:1", transport(t, "https://quotes.test:"+port), carbium.Options{})
+	start := time.Now()
+	if _, err := c.Health(context.Background()); err == nil || dials.Load() != 0 {
+		t.Fatalf("reached without a name: %v", err)
+	}
+	// The name comes back right after a lookup four seconds in: the library's resolver would now wait three more or longer.
+	for asked.Load() < start.Add(4*time.Second).UnixNano() {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	back.Store(true)
+	_, _ = c.Health(context.Background())
+	if dials.Load() == 0 {
+		t.Fatal("the name is back, and the next call did not dial")
+	}
+}
+
 func TestABadEndpointIsRefusedBeforeACall(t *testing.T) {
-	for _, endpoint := range []string{"services.carbium.sh:2053", "http://example.com", "https://example.com/?api" + "-key=x"} {
-		_, err := client(t, "", "http://127.0.0.1:1", &Transport{Endpoint: endpoint}, carbium.Options{MaxAttempts: 1}).Health(context.Background())
-		if err == nil || !strings.Contains(err.Error(), "endpoint") && !strings.Contains(err.Error(), "key argument") {
-			t.Errorf("%v", err)
+	const shape = "the endpoint must be https://host:port, or http://host:port for a local server"
+	for endpoint, want := range map[string]string{
+		"localhost:50051":                     "the endpoint must be an absolute https or http URL",
+		"http://example.com":                  "use https or wss for the endpoint",
+		"https://127.0.0.1:1/?api" + "-key=x": "put the key in the key argument",
+		"https://127.0.0.1:1/a/path":          shape,
+		"https://127.0.0.1:1/?x=1":            shape,
+		"https://127.0.0.1:1#x":               shape,
+	} {
+		rt := transport(t, endpoint)
+		_, err := client(t, "", "http://127.0.0.1:1", rt, carbium.Options{}).Health(context.Background())
+		if e := asError(t, err); e.Kind != carbium.KindRequest || e.Retryable || !strings.HasPrefix(e.Message, want) || rt.asked.Load() != 1 {
+			t.Errorf("%s: %s after %d attempts", endpoint, shown(e), rt.asked.Load())
+		}
+	}
+	for endpoint, want := range map[string]string{"https://127.0.0.1": "127.0.0.1:443", "http://[::1]/": "[::1]:80", "https://example.com:2053/": "example.com:2053"} {
+		conn, err := transport(t, endpoint).dial()
+		if err != nil || conn.Target() != "passthrough:///"+want {
+			t.Errorf("%s: %v", endpoint, err)
 		}
 	}
 	if u, err := url.Parse(DefaultEndpoint); err != nil || carbium.CheckEndpoint(DefaultEndpoint, "https") != nil || u.Port() != "2053" {

@@ -12,7 +12,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -48,11 +50,13 @@ const (
 var alive = keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second}
 
 // HTTPClient returns an HTTP client over a new Transport, for carbium.Options. It holds one gRPC connection, made at
-// the first call: make it once and share it.
+// the first call: make it once and share it, also between carbium.Clients with different keys, since the key goes with
+// each call. A program that must release the connection makes a &Transport{} itself and calls its Close.
 func HTTPClient() *http.Client { return &http.Client{Transport: &Transport{}} }
 
 // Transport is an http.RoundTripper that answers a carbium.Client's quote, swap, prices and health calls over gRPC, with
 // the same status, headers and body as the JSON-RPC answer. The zero value is ready; it is safe for concurrent use.
+// Set the fields before the first call.
 type Transport struct {
 	// Base carries every other request. Default http.DefaultTransport.
 	Base http.RoundTripper
@@ -128,14 +132,17 @@ func (t *Transport) dial() (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, creds := u.Host, credentials.NewClientTLSFromCert(nil, "")
-	if u.Scheme == "http" { // loopback only: CheckEndpoint refuses any other
-		creds = insecure.NewCredentials()
-		if u.Port() == "" {
-			host += ":80"
-		}
+	if u.Hostname() == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" { // it would be dropped in silence
+		return nil, errors.New("the endpoint must be https://host:port, or http://host:port for a local server")
 	}
-	t.conn, err = grpc.NewClient("dns:///"+host,
+	port, creds := "443", credentials.NewClientTLSFromCert(nil, "")
+	if u.Scheme == "http" { // loopback only: CheckEndpoint refuses any other
+		port, creds = "80", insecure.NewCredentials()
+	}
+	if u.Port() != "" {
+		port = u.Port()
+	}
+	t.conn, err = grpc.NewClient("passthrough:///"+net.JoinHostPort(u.Hostname(), port),
 		grpc.WithTransportCredentials(creds),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxRecvBytes)),
 		// The client's own retries are the only ones, and nothing but this code configures a call.
@@ -143,7 +150,8 @@ func (t *Transport) dial() (*grpc.ClientConn, error) {
 		grpc.WithDisableServiceConfig(),
 		grpc.WithKeepaliveParams(alive),
 		// The library's default waits up to two minutes to dial again, and every call until then fails at once: a second
-		// at most, so that the client's next attempts reach a service that is back.
+		// at most, so that the client's next attempts reach a service that is back. The name is looked up with each dial
+		// (passthrough), since the library's own resolver has such a wait too, which nothing here can shorten.
 		grpc.WithConnectParams(grpc.ConnectParams{MinConnectTimeout: 20 * time.Second,
 			Backoff: backoff.Config{BaseDelay: 250 * time.Millisecond, Multiplier: 2, Jitter: 0.2, MaxDelay: time.Second}}),
 	)
@@ -158,7 +166,12 @@ var statuses = map[codes.Code]int{codes.Unauthenticated: 401, codes.PermissionDe
 func (t *Transport) call(req *http.Request, c *call) (*http.Response, error) {
 	conn, err := t.dial()
 	if err != nil {
-		return nil, err
+		// The endpoint is wrong, and an error here would be tried again: said as the service refuses a request.
+		text := err.Error()
+		if own := (*carbium.Error)(nil); errors.As(err, &own) {
+			text = own.Message
+		}
+		return answer(req, 400, http.Header{"Content-Type": {"application/json"}}, c.id, "error", map[string]any{"message": text})
 	}
 	sent := metadata.MD{}
 	for _, name := range []string{"x-api-key", "solana-client"} {
