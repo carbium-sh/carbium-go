@@ -31,6 +31,7 @@ const DefaultURL = "wss://services.carbium.sh"
 const (
 	bindBatch          = 32
 	pingWatchdog       = 75 * time.Second
+	linger             = 500 * time.Millisecond // how long a socket whose last subscription ended by itself stays open for the next one
 	readLimit          = 64 << 20
 	carrierHeader      = "header"
 	carrierSubprotocol = "subprotocol"
@@ -80,7 +81,9 @@ type Options struct {
 }
 
 // Socket holds WebSocket subscriptions on one connection. It is safe for concurrent use. Notification callbacks run
-// on the socket's reader and must not block.
+// on the socket's reader and must not block. With no subscription left it closes the connection, at once when you
+// unsubscribed the last one, half a second later when it ended by itself (SignatureSubscribe's one message, a refusal);
+// the next subscribe opens it again.
 type Socket struct {
 	url     string
 	carrier string
@@ -240,7 +243,7 @@ func (sub *Subscription) Ready(ctx context.Context) (uint64, error) {
 	}
 }
 
-// Unsubscribe ends the subscription. Unsubscribing the last one closes the socket with 1000. It returns before its
+// Unsubscribe ends the subscription. Unsubscribing the last one closes the connection with 1000. It returns before its
 // frame is necessarily written, so a program that exits at once may not have told the server; closing the socket
 // ends its subscriptions either way.
 func (sub *Subscription) Unsubscribe(ctx context.Context) error {
@@ -256,8 +259,6 @@ func (sub *Subscription) Unsubscribe(ctx context.Context) error {
 		delete(s.byServer, serverID)
 	}
 	acked := sub.acked
-	last := len(s.subs) == 0
-	conn := s.conn
 	s.mu.Unlock()
 	var send func()
 	if serverID != 0 && open {
@@ -268,18 +269,40 @@ func (sub *Subscription) Unsubscribe(ctx context.Context) error {
 	if !acked {
 		sub.settle(0, socketError(sub.method, "unsubscribed before the acknowledgement"))
 	}
-	closeAfter := last && open && conn != nil
-	if send != nil || closeAfter {
-		go func() {
-			if send != nil {
-				send()
-			}
-			if closeAfter {
-				_ = conn.Close(websocket.StatusNormalClosure, "no subscriptions")
-			}
-		}()
-	}
+	go func() {
+		if send != nil {
+			send()
+		}
+		s.closeIfEmpty(0)
+	}()
 	return nil
+}
+
+// closeIfEmpty closes the connection when no subscription is left. It lets go of it under the lock, so a Subscribe from
+// then on gets a new one as soon as this one has ended: when the server answers the close, 5 s at most. After a linger,
+// lingered is the last subscription there was when it began: a newer one has ended it.
+func (s *Socket) closeIfEmpty(lingered uint64) {
+	s.mu.Lock()
+	conn := s.conn
+	if conn == nil || len(s.subs) > 0 || lingered != 0 && lingered != s.nextLocal {
+		s.mu.Unlock()
+		return
+	}
+	s.conn = nil
+	if lingered != 0 {
+		s.everOpened = false // nobody was subscribed for a while, so the next open is no reconnect to re-read state after
+	}
+	s.mu.Unlock()
+	_ = conn.Close(websocket.StatusNormalClosure, "no subscriptions")
+}
+
+// lingerIfEmpty is for a last subscription that ended by itself: it closes the connection unless a new one comes in time.
+func (s *Socket) lingerIfEmpty() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if last := s.nextLocal; len(s.subs) == 0 {
+		time.AfterFunc(linger, func() { s.closeIfEmpty(last) })
+	}
 }
 
 // frame prepares a request that is sent without waiting for its answer, on the socket's own context: a caller's
@@ -507,6 +530,7 @@ func (s *Socket) run() {
 		watch.Stop()
 		watchMu.Unlock()
 		s.mu.Lock()
+		letGo := s.conn != conn
 		s.conn = nil
 		s.lastClose = info
 		if info.Code == 1012 && info.Reason == "stream_gap_reseed_required" {
@@ -527,7 +551,7 @@ func (s *Socket) run() {
 		if s.done() {
 			return
 		}
-		if empty {
+		if empty || letGo { // with letGo and a subscription that came meanwhile, the deferred check above starts again at once
 			s.setState(StateIdle, info)
 			return
 		}
@@ -694,6 +718,9 @@ func (s *Socket) onMessage(data []byte) {
 		delete(s.subs, sub.local)
 	}
 	s.mu.Unlock()
+	if msg.Method == "signatureNotification" {
+		s.lingerIfEmpty()
+	}
 	sub.onNotify(msg.Params.Result)
 }
 
@@ -779,6 +806,7 @@ func (s *Socket) bind(sub *Subscription, gen uint64) {
 			delete(s.subs, sub.local)
 			acked := sub.acked
 			s.mu.Unlock()
+			s.lingerIfEmpty()
 			if acked {
 				if s.opts.OnError != nil {
 					s.opts.OnError(err)

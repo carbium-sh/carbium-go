@@ -36,6 +36,8 @@ type fake struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	conns   int
+	live    int // connections open now
+	cap     int // answer 429 while this many are open (0: no cap)
 	hs      []http.Header
 	urls    []string
 	got     []wsRequest
@@ -101,6 +103,9 @@ func newFake(t *testing.T, script ...func(c *websocket.Conn, f *fake)) *fake {
 		f.hs = append(f.hs, r.Header.Clone())
 		f.urls = append(f.urls, r.URL.String())
 		refuse, refusal := f.refuse, f.refusal
+		if f.cap > 0 && f.live >= f.cap {
+			refuse = http.StatusTooManyRequests
+		}
 		f.mu.Unlock()
 		if refuse != 0 {
 			http.Error(w, cmp.Or(refusal, "refused"), refuse)
@@ -111,6 +116,10 @@ func newFake(t *testing.T, script ...func(c *websocket.Conn, f *fake)) *fake {
 			return
 		}
 		defer c.CloseNow()
+		f.mu.Lock()
+		f.live++
+		f.mu.Unlock()
+		defer func() { f.mu.Lock(); f.live--; f.mu.Unlock() }()
 		var step func(*websocket.Conn, *fake)
 		if len(f.script) > 0 {
 			step = f.script[min(n, len(f.script))-1]
@@ -171,6 +180,12 @@ func (f *fake) requests() []wsRequest {
 	return append([]wsRequest(nil), f.got...)
 }
 
+func (f *fake) open() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.live
+}
+
 func (f *fake) connections() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -202,6 +217,13 @@ type harness struct {
 	fatal  chan *carbium.Error
 	reseed chan bool
 	errs   chan *carbium.Error
+	states []State
+}
+
+func (h *harness) seen() []State {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]State(nil), h.states...)
 }
 
 func socket(t *testing.T, f *fake, opts *Options) (*Socket, *harness) {
@@ -214,6 +236,9 @@ func socket(t *testing.T, f *fake, opts *Options) (*Socket, *harness) {
 	opts.OnFatal = func(e *carbium.Error) { h.fatal <- e }
 	opts.OnReseed = func(_ CloseInfo, gap bool) { h.reseed <- gap }
 	opts.OnError = func(e *carbium.Error) { h.errs <- e }
+	if opts.OnState == nil {
+		opts.OnState = func(s State, _ CloseInfo) { h.mu.Lock(); h.states = append(h.states, s); h.mu.Unlock() }
+	}
 	s, err := New(testKey, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -784,7 +809,7 @@ func TestHandshakesWithNoStatusKeepBackingOff(t *testing.T) {
 
 // Removing the last subscription while the socket waits to reconnect goes idle instead of opening an empty socket.
 func TestTheLastUnsubscribeDuringAReconnectGoesIdle(t *testing.T) {
-	f := newFake(t, ackThenClose(1012, "restart"), nil)
+	f := newFake(t, ackThenClose(1012, "stream_gap_reseed_required"), nil)
 	// The socket's goroutine can reach backoff before SlotSubscribe's result is assigned here, so the subscription
 	// is handed to the callback over a channel, never through a variable this goroutine is still writing.
 	handed := make(chan *Subscription, 1)
@@ -794,7 +819,7 @@ func TestTheLastUnsubscribeDuringAReconnectGoesIdle(t *testing.T) {
 			once.Do(func() { _ = (<-handed).Unsubscribe(context.Background()) })
 		}
 	}}
-	s, _ := socket(t, f, opts)
+	s, h := socket(t, f, opts)
 	sub, err := s.SlotSubscribe(func(SlotInfo) {})
 	handed <- sub
 	ready(t, sub, err)
@@ -802,6 +827,11 @@ func TestTheLastUnsubscribeDuringAReconnectGoesIdle(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if n := f.connections(); n != 1 {
 		t.Fatalf("%d connections: an empty socket must not reconnect", n)
+	}
+	sub, err = s.SlotSubscribe(func(SlotInfo) {})
+	ready(t, sub, err)
+	if !wait(t, h.reseed, "reseed") {
+		t.Fatal("the stream gap is not told to the next subscription")
 	}
 }
 
@@ -867,5 +897,162 @@ func TestPriceSubscribeSendsAnEmptyMintsListAsItIsNotAsTheWholeTable(t *testing.
 	}
 	if want := []string{`priceSubscribe [{"mints":[]}]`, "priceSubscribe "}; !reflect.DeepEqual(sent, want) {
 		t.Fatalf("sent %q, want %q", sent, want)
+	}
+}
+
+// tells acks a subscribe; a signatureSubscribe gets its one message right behind the ack, an accountSubscribe is refused.
+func tells(c *websocket.Conn, f *fake) {
+	f.serve(c, func(c *websocket.Conn, req wsRequest) int {
+		switch req.Method {
+		case "signatureSubscribe":
+			_ = c.Write(context.Background(), websocket.MessageText, []byte(`{"jsonrpc":"2.0","id":`+itoa(req.ID)+`,"result":`+itoa(1000+req.ID)+`}`))
+			notify(c, "signatureNotification", 1000+req.ID, `{"context":{"slot":3},"value":{"err":null}}`)
+			return doNothing
+		case "accountSubscribe":
+			_ = c.Write(context.Background(), websocket.MessageText, []byte(`{"jsonrpc":"2.0","id":`+itoa(req.ID)+`,"error":{"code":-32602,"message":"invalid pubkey"}}`))
+			return doNothing
+		}
+		return doAck
+	})
+}
+
+// watch waits for one signature the way a program does: the callback hands over, another goroutine goes on.
+func watch(t *testing.T, s *Socket) *Subscription {
+	t.Helper()
+	got := make(chan bool, 1)
+	sub, err := s.SignatureSubscribe("Sig", nil, func(carbium.WithContext[carbium.SignatureNotification]) { got <- true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(t, got, "signature notification")
+	return sub
+}
+
+func refused(t *testing.T, s *Socket) {
+	t.Helper()
+	sub, err := s.AccountSubscribe("x", nil, func(carbium.WithContext[carbium.AccountInfo]) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = sub.Ready(context.Background()); err == nil {
+		t.Fatal("the fake refuses accountSubscribe")
+	}
+}
+
+// settles waits until cond holds, 2 s at most.
+func settles(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	for end := time.Now().Add(2 * time.Second); !cond(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not within 2 s: %s", what)
+		}
+	}
+}
+
+func TestALastSubscriptionThatEndsByItselfGivesTheConnectionBack(t *testing.T) {
+	for name, end := range map[string]func(*testing.T, *Socket){
+		"its one message": func(t *testing.T, s *Socket) { _ = watch(t, s).Unsubscribe(context.Background()) },
+		"a refusal":       refused,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t, tells)
+			s, h := socket(t, f, nil)
+			end(t, s)
+			settles(t, "idle, no connection open", func() bool { return s.State() == StateIdle && f.open() == 0 })
+			if got := h.seen(); !reflect.DeepEqual(got, []State{StateConnecting, StateOpen, StateIdle}) || f.connections() != 1 {
+				t.Fatalf("states %v, %d connections", got, f.connections())
+			}
+		})
+	}
+}
+
+func TestASocketWithALiveSubscriptionStaysOpenWhenOthersEnd(t *testing.T) {
+	f := newFake(t, tells)
+	s, h := socket(t, f, nil)
+	live, err := s.SlotSubscribe(func(SlotInfo) {})
+	ready(t, live, err)
+	watch(t, s)
+	refused(t, s)
+	time.Sleep(linger + 300*time.Millisecond)
+	if got := h.seen(); s.State() != StateOpen || f.open() != 1 || len(got) != 2 {
+		t.Fatalf("state %s, %d open, states %v", s.State(), f.open(), got)
+	}
+}
+
+func TestSignaturesWatchedOneAfterAnotherShareAConnection(t *testing.T) {
+	f := newFake(t, tells)
+	s, h := socket(t, f, nil)
+	for range 100 {
+		watch(t, s)
+		time.Sleep(10 * time.Millisecond) // past the wait of the first, so an old one that still counts would close in between
+	}
+	if n := f.connections(); n != 1 {
+		t.Fatalf("%d connections for 100 watches", n)
+	}
+	// Past the wait each watch opens the socket again; nothing was subscribed meanwhile, so there is nothing to re-read.
+	settles(t, "idle", func() bool { return s.State() == StateIdle })
+	watch(t, s)
+	time.Sleep(50 * time.Millisecond)
+	if n := f.connections(); n != 2 || len(h.reseed) != 0 || len(h.waits()) != 0 {
+		t.Fatalf("%d connections, %d reseeds, waits %v", n, len(h.reseed), h.waits())
+	}
+}
+
+func TestASubscribeRightBehindTheLastUnsubscribeWaitsForNoBackoff(t *testing.T) {
+	f := newFake(t)
+	s, h := socket(t, f, nil)
+	for range 40 {
+		sub, err := s.SlotSubscribe(func(SlotInfo) {})
+		ready(t, sub, err)
+		if err := sub.Unsubscribe(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for len(h.reseed) > 0 {
+			<-h.reseed
+		}
+	}
+	if w := h.waits(); len(w) != 0 {
+		t.Fatalf("%d of 40 went through a backoff: %v", len(w), w)
+	}
+	settles(t, "no connection open", func() bool { return f.open() == 0 })
+}
+
+func TestASubscribeDuringOurOwnCloseOpensANewConnectionWithNoBackoff(t *testing.T) {
+	f := newFake(t, func(c *websocket.Conn, f *fake) {
+		f.serve(c, func(_ *websocket.Conn, req wsRequest) int {
+			if req.Method == "slotUnsubscribe" {
+				time.Sleep(200 * time.Millisecond) // the close behind it is answered late
+			}
+			return doAck
+		})
+	})
+	s, h := socket(t, f, nil)
+	sub, err := s.SlotSubscribe(func(SlotInfo) {})
+	ready(t, sub, err)
+	_ = sub.Unsubscribe(context.Background())
+	settles(t, "the connection let go", func() bool { s.mu.Lock(); defer s.mu.Unlock(); return s.conn == nil })
+	if s.State() != StateOpen {
+		t.Fatalf("state %s: the close is over, so this shows nothing", s.State())
+	}
+	sub, err = s.SlotSubscribe(func(SlotInfo) {})
+	ready(t, sub, err)
+	wait(t, h.reseed, "reseed")
+	if w := h.waits(); len(w) != 0 || f.connections() != 2 {
+		t.Fatalf("waits %v, %d connections", w, f.connections())
+	}
+}
+
+func TestTwelveSocketsEachUnsubscribedWhenItHasWhatItWantsStayUnderACapOfFive(t *testing.T) {
+	f := newFake(t)
+	f.cap = 5
+	for range 12 {
+		s, h := socket(t, f, nil)
+		sub, err := s.SlotSubscribe(func(SlotInfo) {})
+		ready(t, sub, err)
+		time.Sleep(20 * time.Millisecond)
+		_ = sub.Unsubscribe(context.Background())
+		if len(h.waits()) != 0 {
+			t.Fatal("a handshake was refused at the cap")
+		}
 	}
 }
