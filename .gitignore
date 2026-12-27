@@ -17,6 +17,7 @@
 !/webhooks/
 !/ws/
 !/stream/
+!/quotes/
 
 # Denies last (they win over the allows above).
 .env*
