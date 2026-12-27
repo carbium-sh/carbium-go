@@ -200,7 +200,10 @@ reconnects once after 1008 `credits_exhausted`, and stops with `OnFatal` on a ke
 refused because the plan term ended: the account moves to Free within about a minute, so it waits a minute and tries
 once more. Nothing is replayed by the server after a disconnect: `OnReseed` runs after every reconnect so you read
 again what you may have missed (`gap` is true after `stream_gap_reseed_required`). `SignatureSubscribe` fires once;
-after a reconnect, check `GetSignatureStatuses`. Callbacks run on the socket's reader and must not block.
+after a reconnect, check `GetSignatureStatuses`. With no subscription left the socket closes its connection: at once
+after the last `Unsubscribe`, half a second later when the last one ended by itself (the one message of
+`SignatureSubscribe`, a refusal); the next subscribe opens it again. Callbacks run on the socket's reader and must not
+block.
 
 The key travels in the `x-api-key` handshake header by default; `Carrier: "subprotocol"` sends it in
 `Sec-WebSocket-Protocol` instead, the form browsers need. `Unsubscribe` returns before its frame is necessarily
