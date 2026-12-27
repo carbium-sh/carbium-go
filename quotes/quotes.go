@@ -26,6 +26,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -41,6 +42,10 @@ const (
 	errorType    = "carbium.quotes.v1.QuoteError"
 	maxRecvBytes = 64 << 20
 )
+
+// alive finds a connection that died without a word: a ping when nothing arrived for this long while a call runs, and
+// the connection is dropped when that gets no answer. The tests shorten it.
+var alive = keepalive.ClientParameters{Time: 30 * time.Second, Timeout: 10 * time.Second}
 
 // HTTPClient returns an HTTP client over a new Transport, for carbium.Options. It holds one gRPC connection, made at
 // the first call: make it once and share it.
@@ -136,6 +141,7 @@ func (t *Transport) dial() (*grpc.ClientConn, error) {
 		// The client's own retries are the only ones, and nothing but this code configures a call.
 		grpc.WithDisableRetry(),
 		grpc.WithDisableServiceConfig(),
+		grpc.WithKeepaliveParams(alive),
 		// The library's default waits up to two minutes to dial again, and every call until then fails at once: a second
 		// at most, so that the client's next attempts reach a service that is back.
 		grpc.WithConnectParams(grpc.ConnectParams{MinConnectTimeout: 20 * time.Second,

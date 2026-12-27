@@ -23,6 +23,7 @@ import (
 	"golang.org/x/net/http2"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -79,6 +80,7 @@ func TestMain(m *testing.M) {
 		fmt.Println("spec/quotes-cases.json:", err)
 		os.Exit(1)
 	}
+	alive = keepalive.ClientParameters{Time: 10 * time.Second, Timeout: time.Second} // the library takes no shorter Time
 	os.Exit(m.Run())
 }
 
@@ -576,6 +578,61 @@ func TestAServiceThatIsBackIsFoundAgain(t *testing.T) {
 	openDoor(t, addr, gives(nil))
 	if _, err := c.Health(context.Background()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A connection can die without a word, as when a router forgets it: bytes go nowhere and nothing closes.
+func TestADeadConnectionEndsTheCall(t *testing.T) {
+	t.Parallel()
+	d := openDoor(t, "127.0.0.1:0", gives(nil))
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	var dead atomic.Bool // the first connection's bytes are taken and passed on no more
+	go func() {
+		for first := true; ; first = false {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			out, err := net.Dial("tcp", strings.TrimPrefix(d.url, "http://"))
+			if err != nil {
+				_ = in.Close()
+				return
+			}
+			pass := func(to, from net.Conn) {
+				defer to.Close()
+				buf := make([]byte, 4096)
+				for {
+					n, err := from.Read(buf)
+					if err != nil {
+						return
+					}
+					if !first || !dead.Load() {
+						_, _ = to.Write(buf[:n])
+					}
+				}
+			}
+			go pass(out, in)
+			go pass(in, out)
+		}
+	}()
+	c := client(t, "", "http://127.0.0.1:1", transport(t, "http://"+l.Addr().String()), carbium.Options{MaxAttempts: 1, Timeout: 40 * time.Second})
+	if _, err := c.Health(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	dead.Store(true)
+	start := time.Now()
+	_, err = c.Health(context.Background())
+	took := time.Since(start)
+	if e := asError(t, err); e.Kind != carbium.KindTransport || took > 20*time.Second {
+		t.Fatalf("%s after %s, want transport well before the 40 s timeout", shown(e), took)
+	}
+	t.Logf("ended after %s: %v", took.Round(100*time.Millisecond), err)
+	if _, err := c.Health(context.Background()); err != nil || d.conns.Load() != 2 || len(d.seen()) != 2 {
+		t.Fatalf("the next call: %v, %d connections, %d calls at the server", err, d.conns.Load(), len(d.seen()))
 	}
 }
 
