@@ -342,6 +342,9 @@ Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods, one cal
 before sending it, a request error with no code; the door's own answer to one is 400 `-32600` `BATCH_PERMIT_CAP`); DAS only with DAS; methods that never batch are refused in a batch; a method the services do not serve is refused before it is sent; token `Batch` up to 500
 mints.
 
+Every JSON-RPC call over HTTP names this package and its version in the header `solana-client` (`go/carbium-go@<version>`), so that we
+can count which versions are in use. It holds no key and nothing about your app.
+
 ## Working on this module
 
 `go generate ./...` rewrites `methods_gen.go` from `spec/openrpc.json` and `account/account_gen.go` from
