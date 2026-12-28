@@ -129,9 +129,8 @@ A quote with no route under `MaxAccounts` answers `-32055` (kind `route`): chang
 answer.
 
 Name the wallet that will sign in `UserPubkey`: a wallet on Carbium's fee list is quoted with no router fee
-(`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `Xmm: carbium.Ptr[uint64](0)`
-keeps the xMM venue out of the route, and `USD: carbium.Ptr(true)` adds `SrcAmountUSD` and `DstAmountUSD`, or
-`USDUnavailable`.
+(`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `USD: carbium.Ptr(true)`
+adds `SrcAmountUSD` and `DstAmountUSD`, or `USDUnavailable`.
 
 Quote with `Quote`. The old REST path `GET /cq1/quote` is no longer offered, and with it went `Client.Cq1Quote`, the
 `Cq1QuoteParams`, `Cq1Quote`, `Cq1RouteLeg` and `Cq1SwapInfo` types and `RESTRoutes`; to move off it, see
@@ -162,8 +161,8 @@ not waited for: the error comes back at once with it in `RetryAfter`; at most 4 
 says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s
 that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not
 configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits exhausted), 403, bad params
-(apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried), unknown methods and
-every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
+(apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried unless it names a
+token filter: then check the address, the commitment and the pagination token), unknown methods and every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
 lowers the attempt count. Each attempt times out after 100 s by default. In a batch, only an element that failed with
 `HISTORY_INDEX_UNAVAILABLE` or `das upstream timed out` is sent again, within the same attempts and never when the batch
 holds a `sendTransaction`; every other element's error comes back as it is.
@@ -239,10 +238,12 @@ again within 30 s), and resumes from the last slot when the retained floor allow
 finalized commitment, no slot seen yet, a floor past the last slot or one that cannot be read, or no floor at all:
 nothing retained to replay), it re-seeds through `OnReseed` before it goes live. A replay can start one slot before
 `from_slot` and overlap what you already have: dedupe transactions on `(slot, signature)` and accounts on `(pubkey,
-slot, writeVersion)`. Fields the service refuses (`token_accounts`, cuckoo filters, `include_update_parent`) are caught
-before any call. The seven unary calls (`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashValid`,
-`GetVersion`, `Ping`, `SubscribeReplayInfo`) are on the same client. The `geyserpb` types are generated from the
-upstream Yellowstone protos (Apache-2.0, see `stream/NOTICE`).
+slot, writeVersion)`. Fields the service refuses (`token_accounts`, cuckoo filters, `include_update_parent`), a
+`transactions_status` filter that names no account and no signature (`account_exclude` alone does not count), and a
+`transactions` filter that names neither and sets neither `vote` nor `failed` are caught before any call. The seven
+unary calls (`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashValid`, `GetVersion`, `Ping`,
+`SubscribeReplayInfo`) are on the same client. The `geyserpb` types are generated from the upstream Yellowstone protos
+(Apache-2.0, see `stream/NOTICE`).
 
 ## Webhooks
 
