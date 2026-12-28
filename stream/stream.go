@@ -262,7 +262,8 @@ func refused(what string) error {
 }
 
 // BuildRequest makes the complete first request, refusing locally what the service refuses: cuckoo filters,
-// token_accounts, include_update_parent, a bare transaction filter, and FromSlot at any commitment but processed.
+// token_accounts, include_update_parent, a transactions_status filter that names no account and no signature, a
+// transactions filter that names neither and sets neither vote nor failed, and FromSlot at any commitment but processed.
 func BuildRequest(f Filters) (*geyserpb.SubscribeRequest, error) {
 	for name, a := range f.Accounts {
 		if a.GetCuckooAccountsFilter() != nil {
@@ -271,17 +272,20 @@ func BuildRequest(f Filters) (*geyserpb.SubscribeRequest, error) {
 	}
 	for kind, m := range map[string]map[string]*geyserpb.SubscribeRequestFilterTransactions{"transactions": f.Transactions, "transactions_status": f.TransactionsStatus} {
 		for name, t := range m {
-			if t == nil {
-				return nil, newError("request", codes.InvalidArgument, kind+"."+name+" is a bare transaction filter: name account_include, account_required, account_exclude, signature, vote or failed", nil)
-			}
-			if t.TokenAccounts != nil {
+			if t != nil && t.TokenAccounts != nil {
 				return nil, refused(kind + "." + name + ".token_accounts")
 			}
 			if t.GetCuckooAccountInclude() != nil {
 				return nil, refused(kind + "." + name + ".cuckoo_account_include")
 			}
-			if t.Vote == nil && t.Failed == nil && t.Signature == nil && len(t.AccountInclude) == 0 && len(t.AccountExclude) == 0 && len(t.AccountRequired) == 0 {
-				return nil, newError("request", codes.InvalidArgument, kind+"."+name+" is a bare transaction filter: name account_include, account_required, account_exclude, signature, vote or failed", nil)
+			if t.GetSignature() != "" || len(t.GetAccountInclude()) > 0 || len(t.GetAccountRequired()) > 0 {
+				continue
+			}
+			if kind == "transactions_status" {
+				return nil, newError("request", codes.InvalidArgument, kind+"."+name+" names no account and no signature: a status stream needs account_include, account_required or signature", nil)
+			}
+			if t == nil || t.Vote == nil && t.Failed == nil {
+				return nil, newError("request", codes.InvalidArgument, kind+"."+name+" is a bare transaction filter: name account_include, account_required or signature, or set vote or failed", nil)
 			}
 		}
 	}

@@ -238,10 +238,12 @@ again within 30 s), and resumes from the last slot when the retained floor allow
 finalized commitment, no slot seen yet, a floor past the last slot or one that cannot be read, or no floor at all:
 nothing retained to replay), it re-seeds through `OnReseed` before it goes live. A replay can start one slot before
 `from_slot` and overlap what you already have: dedupe transactions on `(slot, signature)` and accounts on `(pubkey,
-slot, writeVersion)`. Fields the service refuses (`token_accounts`, cuckoo filters, `include_update_parent`) are caught
-before any call. The seven unary calls (`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashValid`,
-`GetVersion`, `Ping`, `SubscribeReplayInfo`) are on the same client. The `geyserpb` types are generated from the
-upstream Yellowstone protos (Apache-2.0, see `stream/NOTICE`).
+slot, writeVersion)`. Fields the service refuses (`token_accounts`, cuckoo filters, `include_update_parent`), a
+`transactions_status` filter that names no account and no signature (`account_exclude` alone does not count), and a
+`transactions` filter that names neither and sets neither `vote` nor `failed` are caught before any call. The seven
+unary calls (`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashValid`, `GetVersion`, `Ping`,
+`SubscribeReplayInfo`) are on the same client. The `geyserpb` types are generated from the upstream Yellowstone protos
+(Apache-2.0, see `stream/NOTICE`).
 
 ## Webhooks
 

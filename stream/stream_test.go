@@ -311,6 +311,10 @@ func TestBuildRequestRefusesWhatTheServiceRefuses(t *testing.T) {
 		"token accounts":        {Transactions: map[string]*geyserpb.SubscribeRequestFilterTransactions{"t": {AccountInclude: []string{"P"}, TokenAccounts: &tf}}},
 		"cuckoo transactions":   {TransactionsStatus: map[string]*geyserpb.SubscribeRequestFilterTransactions{"t": {AccountInclude: []string{"P"}, CuckooAccountInclude: &geyserpb.CuckooFilter{}}}},
 		"bare transactions":     {Transactions: map[string]*geyserpb.SubscribeRequestFilterTransactions{"t": {}}},
+		"only excluding":        {Transactions: map[string]*geyserpb.SubscribeRequestFilterTransactions{"t": {AccountExclude: []string{"P"}}}},
+		"status of all":         {TransactionsStatus: map[string]*geyserpb.SubscribeRequestFilterTransactions{"t": {Vote: proto.Bool(false)}}},
+		"status, excluding":     {TransactionsStatus: map[string]*geyserpb.SubscribeRequestFilterTransactions{"t": {AccountExclude: []string{"P"}, Failed: proto.Bool(false)}}},
+		"status, no signature":  {TransactionsStatus: map[string]*geyserpb.SubscribeRequestFilterTransactions{"t": {Signature: proto.String("")}}},
 		"cuckoo blocks":         {Blocks: map[string]*geyserpb.SubscribeRequestFilterBlocks{"b": {CuckooAccountInclude: &geyserpb.CuckooFilter{}}}},
 		"include update parent": {Entry: map[string]*geyserpb.SubscribeRequestFilterEntry{"e": {IncludeUpdateParent: proto.Bool(true)}}},
 		"from slot confirmed":   {Slots: map[string]*geyserpb.SubscribeRequestFilterSlots{"s": {}}, FromSlot: &slot, Commitment: &confirmed},
@@ -323,6 +327,24 @@ func TestBuildRequestRefusesWhatTheServiceRefuses(t *testing.T) {
 	r, err := BuildRequest(Filters{Slots: map[string]*geyserpb.SubscribeRequestFilterSlots{"s": {}}, FromSlot: &slot, Commitment: &processed})
 	if err != nil || r.GetFromSlot() != 5 || len(r.Slots) != 1 {
 		t.Fatal(r, err)
+	}
+}
+
+func TestAStatusStreamNeedsAnAccountOrASignatureAndTheRefusalSaysSo(t *testing.T) {
+	type filters = map[string]*geyserpb.SubscribeRequestFilterTransactions
+	for _, named := range []*geyserpb.SubscribeRequestFilterTransactions{{AccountInclude: []string{"P"}}, {AccountRequired: []string{"P"}}, {Signature: proto.String("S")}} {
+		if _, err := BuildRequest(Filters{Transactions: filters{"t": named}, TransactionsStatus: filters{"t": named}}); err != nil {
+			t.Errorf("%v: %v", named, err)
+		}
+	}
+	if _, err := BuildRequest(Filters{Transactions: filters{"t": {AccountExclude: []string{"P"}, Vote: proto.Bool(false)}, "u": {Failed: proto.Bool(true)}}}); err != nil {
+		t.Errorf("all transactions with vote or failed set: %v", err)
+	}
+	if _, err := BuildRequest(Filters{TransactionsStatus: filters{"t": {Vote: proto.Bool(false)}}}); err == nil || !strings.HasSuffix(err.Error(), "needs account_include, account_required or signature") {
+		t.Errorf("a status filter that names nothing: %v", err)
+	}
+	if _, err := BuildRequest(Filters{Transactions: filters{"t": {AccountExclude: []string{"P"}}}}); err == nil || !strings.HasSuffix(err.Error(), "or set vote or failed") {
+		t.Errorf("a transaction filter that only excludes: %v", err)
 	}
 }
 
