@@ -129,9 +129,8 @@ A quote with no route under `MaxAccounts` answers `-32055` (kind `route`): chang
 answer.
 
 Name the wallet that will sign in `UserPubkey`: a wallet on Carbium's fee list is quoted with no router fee
-(`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `Xmm: carbium.Ptr[uint64](0)`
-keeps the xMM venue out of the route, and `USD: carbium.Ptr(true)` adds `SrcAmountUSD` and `DstAmountUSD`, or
-`USDUnavailable`.
+(`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `USD: carbium.Ptr(true)`
+adds `SrcAmountUSD` and `DstAmountUSD`, or `USDUnavailable`.
 
 Quote with `Quote`. The old REST path `GET /cq1/quote` is no longer offered, and with it went `Client.Cq1Quote`, the
 `Cq1QuoteParams`, `Cq1Quote`, `Cq1RouteLeg` and `Cq1SwapInfo` types and `RESTRoutes`; to move off it, see
