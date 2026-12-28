@@ -10,7 +10,7 @@ import (
 )
 
 // handWritten are the exported methods of *Client that are not a served JSON-RPC method.
-var handWritten = map[string]bool{"Call": true, "Batch": true, "Endpoint": true, "Format": true, "String": true, "GoString": true}
+var handWritten = map[string]bool{"Call": true, "Batch": true, "SwapSponsored": true, "Endpoint": true, "Format": true, "String": true, "GoString": true}
 
 type servedFile struct {
 	RPC  []string `json:"rpc"`

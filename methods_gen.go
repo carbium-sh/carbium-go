@@ -1131,6 +1131,20 @@ type SwapParams struct {
 	FeePayer                      *string `json:"fee_payer,omitempty"`
 }
 
+// SwapPayerAccount is sent or received as the spec's SwapPayerAccount.
+type SwapPayerAccount struct {
+	Address  string `json:"address"`
+	Owner    string `json:"owner"`
+	Mint     string `json:"mint"`
+	Lamports string `json:"lamports"`
+}
+
+// SwapSponsor is sent or received as the spec's SwapSponsor.
+type SwapSponsor struct {
+	Key    string `json:"key"`
+	Repaid bool   `json:"repaid"`
+}
+
 // TokenAccountsFilter is sent or received as the spec's TokenAccountsFilter. One of these shapes: {mint} or {programId}.
 type TokenAccountsFilter struct {
 	Mint      string `json:"mint,omitempty"`
