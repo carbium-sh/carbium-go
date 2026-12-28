@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/bufbuild/protocompile"
 	"google.golang.org/protobuf/cmd/protoc-gen-go/internal_gengo"
@@ -62,19 +63,29 @@ func main() {
 	}
 }
 
+// get reads a URL. GitHub's raw host answers 503 for a moment when it is full: five tries in about 40 s.
+func get(url string) (b []byte, err error) {
+	for _, wait := range []time.Duration{2, 5, 10, 20, 0} {
+		var resp *http.Response
+		if resp, err = http.Get(url); err == nil {
+			b, err = io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 {
+				err = fmt.Errorf("HTTP %d", resp.StatusCode)
+			}
+			if err == nil || resp.StatusCode/100 == 4 && resp.StatusCode != 429 {
+				break
+			}
+		}
+		time.Sleep(wait * time.Second)
+	}
+	return b, err
+}
+
 func fetch(name string) ([]byte, error) {
-	url := "https://raw.githubusercontent.com/" + repo + "/" + commit + "/yellowstone-grpc-proto/proto/" + name
-	resp, err := http.Get(url)
+	b, err := get("https://raw.githubusercontent.com/" + repo + "/" + commit + "/yellowstone-grpc-proto/proto/" + name)
 	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("%s: HTTP %d", name, resp.StatusCode)
-	}
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", name, err)
 	}
 	sum := sha256.Sum256(b)
 	if got := hex.EncodeToString(sum[:]); got != files[name] {

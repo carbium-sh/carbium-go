@@ -32,4 +32,4 @@ jobs:
           go test -count=1 -race ./...
       - name: stream types match the pinned upstream protos
         working-directory: stream/internal/protogen
-        run: go run . ../../geyserpb && git diff --exit-code
+        run: go test -count=1 . && go run . ../../geyserpb && git diff --exit-code
