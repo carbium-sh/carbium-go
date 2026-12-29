@@ -94,7 +94,8 @@ it answers at the limit above.
 q, err := c.Quote(ctx, carbium.QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn: "100000000", SlippageBps: 50})
 swap, err := c.Swap(ctx, carbium.SwapParams{QuoteID: q.QuoteID, UserPubkey: wallet})
 // swap.Transaction is one unsigned v0 transaction, base64; your wallet is its only signer.
-// Sign it with your own wallet library, then:
+// Sign it with your own wallet library, such as github.com/gagliardetto/solana-go
+// (solana.TransactionFromBase64, tx.Sign, tx.ToBase64), then:
 sig, err := c.SendTransaction(ctx, signedBase64, &carbium.SendTransactionConfig{Encoding: carbium.BinaryEncodingBase64, SkipPreflight: carbium.Ptr(true)})
 ```
 
