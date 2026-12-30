@@ -90,9 +90,10 @@ one in a loop.
 With a key, the quote plane needs the account's quote module (free plan) and the quote scope on the key. With no key
 it answers at the limit above.
 
-From 1 January 2027 every quote plan has a number of quotes a month (https://carbium.sh/pricing.md). Past it the free plan
-answers 402 with `Reason` `FREE_QUOTES_SPENT` until the 1st of the next month, 00:00 UTC, and a paid plan goes on at up to
-10 calls a second, above that 429 `QUOTES_SPENT`. The account client's `Usage.Quote` says in `Month` how many are used.
+From 1 January 2027 every quote plan has a number of quotes a month (https://carbium.sh/pricing.md). Past it, `quote`
+and `prices` on the free plan answer 402 with `Reason` `FREE_QUOTES_SPENT` until the 1st of the next month, 00:00 UTC,
+or until you take a paid quote plan. On a paid plan they go on at up to 10 a second, once the quotes you added are used
+too, and above that answer 429 `QUOTES_SPENT`. The account client's `Usage.Quote` says in `Month` how many are used.
 
 ```go
 q, err := c.Quote(ctx, carbium.QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn: "100000000", SlippageBps: 50})
@@ -145,9 +146,10 @@ it.
 A quote with no route under `MaxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same
 answer.
 
-Carbium's router fee depends on the pair: 0 between USDC and USDT and when SOL or USDC buys SPDR, 0.02% between SOL and
-USDC and between any other two of USDC, USDT, PYUSD, USDG, USD1 and USDS, 0.05% for every other pair. `PlatformFee` in the
-quote names it, and is nil when it is 0.
+Carbium's router fee depends on the pair: 0 between USDC and USDT and when SOL or USDC buys SPDR
+(`SPDRqi64yCd5seujmhHs6sdzCkkS5BqgJ4BN3arDDWA`), 0.02% between SOL and USDC and between any other two of USDC, USDT,
+PYUSD, USDG, USD1 and USDS, 0.05% for every other pair. `PlatformFee` in the quote names it, and is nil when no fee is
+taken: also on a very small amount, and for some Token-2022 tokens.
 
 Name the wallet that will sign in `UserPubkey`: a wallet on Carbium's fee list is quoted with no router fee
 (`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `USD: carbium.Ptr(true)`
