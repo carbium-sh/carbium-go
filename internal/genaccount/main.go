@@ -60,6 +60,7 @@ var mappings = []mapping{
 	{op: "get_v1_modules", client: "Client", group: "Account", name: "Modules"},
 	{op: "get_v1_billing_crypto_intent_id", client: "Client", group: "Account", name: "CryptoIntent"},
 	{op: "post_v1_modules_module", client: "Client", group: "Modules", name: "EnableFree"},
+	{op: "post_v1_partners", client: "Client", group: "Partners", name: "Request"},
 	{op: "get_v1_api_key", client: "Client", name: "Self"},
 	{op: "get_v1_account_api_keys_id_activity", client: "Client", name: "Activity"},
 
@@ -76,6 +77,8 @@ var mappings = []mapping{
 
 	{op: "get_v1_terms", client: "Public", name: "Terms"},
 	{op: "get_v1_plans", client: "Public", name: "Plans"},
+	{op: "get_v1_partners", client: "Public", name: "PartnerQuestions"},
+	{op: "post_v1_partners", client: "Public", name: "RequestPartnership"},
 	{op: "get_v1_signup_challenge", client: "Public", name: "SignupChallenge"},
 	{op: "post_v1_login_pin", client: "Public", name: "PinStart"},
 	{op: "post_v1_login_pin_verify", client: "Public", name: "PinVerify"},
@@ -108,7 +111,7 @@ type Schema struct {
 	raw        []byte
 }
 
-var known = []string{"$ref", "type", "format", "enum", "properties", "required", "items", "minItems", "maxItems", "const", "default", "maximum", "minimum", "anyOf", "oneOf", "allOf", "additionalProperties", "description", "title", "example"}
+var known = []string{"$ref", "type", "format", "enum", "properties", "required", "items", "minItems", "maxItems", "maxLength", "const", "default", "maximum", "minimum", "anyOf", "oneOf", "allOf", "additionalProperties", "description", "title", "example"}
 
 func (s *Schema) UnmarshalJSON(b []byte) error {
 	type plain Schema
@@ -398,6 +401,9 @@ func (g *gen) typ(s *Schema, path, hint, field string) goType {
 			}
 			rest = append(rest, b)
 		}
+		if len(rest) > 1 && g.request {
+			return goType{expr: "any", nilable: true} // a caller fills it with plain Go values
+		}
 		if len(rest) != 1 {
 			g.fail("%s: anyOf of unlike types has no recipe", path)
 			return goType{expr: "json.RawMessage", nilable: true}
@@ -500,7 +506,7 @@ func (g *gen) structDecl(s *Schema, path, hint string) goType {
 	g.order = append(g.order, hint)
 	var b strings.Builder
 	fmt.Fprintf(&b, "// %s is the description's %s.\ntype %s struct {\n", hint, path, hint)
-	var nilSlices []string // required slices of a request: sent as [] when nil, since the service refuses null
+	var nilSlices []string // required slices and maps of a request: sent empty when nil, since the service refuses null
 	for _, name := range s.Properties.Names {
 		sub := s.Properties.By[name]
 		t := g.typ(sub, path+"."+name, hint+pascal(name), name)
@@ -515,7 +521,7 @@ func (g *gen) structDecl(s *Schema, path, hint string) goType {
 			}
 		} else if g.request && t.isStruct {
 			expr = "*" + expr // a required struct a caller fills stays a pointer, as when it was optional; nil is sent as null
-		} else if g.request && strings.HasPrefix(expr, "[]") {
+		} else if g.request && (strings.HasPrefix(expr, "[]") || strings.HasPrefix(expr, "map[")) {
 			nilSlices = append(nilSlices, pascal(name)+"\x00"+expr)
 		}
 		comment := ""
@@ -537,7 +543,7 @@ func (g *gen) structDecl(s *Schema, path, hint string) goType {
 	}
 	b.WriteString("}\n")
 	if len(nilSlices) > 0 {
-		fmt.Fprintf(&b, "\n// MarshalJSON sends a nil list as [].\nfunc (r %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n", hint, hint)
+		fmt.Fprintf(&b, "\n// MarshalJSON sends a nil list as [] and a nil map as {}.\nfunc (r %s) MarshalJSON() ([]byte, error) {\n\ttype plain %s\n", hint, hint)
 		for _, f := range nilSlices {
 			parts := strings.SplitN(f, "\x00", 2)
 			fmt.Fprintf(&b, "\tif r.%s == nil {\n\t\tr.%s = %s{}\n\t}\n", parts[0], parts[0], parts[1])
@@ -617,7 +623,11 @@ func (g *gen) method(w *strings.Builder, m mapping, op *Op) {
 	}
 	result := ""
 	var resultType goType
-	if r, ok := op.Responses["200"]; ok {
+	r, ok := op.Responses["200"]
+	if !ok {
+		r, ok = op.Responses["202"]
+	}
+	if ok {
 		js := r.Content["application/json"]
 		s := js.Schema
 		if m.result != "" {
@@ -627,13 +637,13 @@ func (g *gen) method(w *strings.Builder, m mapping, op *Op) {
 			}
 		}
 		if s == nil {
-			g.fail("%s: a 200 answer without a JSON schema", m.op)
+			g.fail("%s: an answer without a JSON schema", m.op)
 		} else {
 			resultType = g.typ(s, m.op+"->", pascal(m.name)+"Result", "")
 			result = resultType.expr
 		}
 	} else if _, ok := op.Responses["204"]; !ok {
-		g.fail("%s: neither a 200 nor a 204 answer", m.op)
+		g.fail("%s: no 200, 202 or 204 answer", m.op)
 	}
 	recv, doer := "", ""
 	switch {
