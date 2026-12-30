@@ -78,6 +78,24 @@ func TestCase03CreditsExhaustedIsSentOnce(t *testing.T) {
 	}
 }
 
+// The free quote plan's month is used up: a 402 with a reason of its own, sent once. A paid plan's is a 429, waited for.
+func TestTheMonthsQuotesUsedUpStopsTheFreePlanAndSlowsAPaidOne(t *testing.T) {
+	ask := QuoteParams{SrcMint: "a", DstMint: "b", AmountIn: "1", SlippageBps: 50}
+	p := plant(t, reply{status: 402, body: rpcErr(-32002, "this month's quotes of the free plan are used up", "FREE_QUOTES_SPENT", nil)})
+	c, w := testClient(t, p, nil)
+	_, err := c.Quote(context.Background(), ask)
+	e := asError(t, err)
+	if len(p.seen()) != 1 || len(w.list()) != 0 || e.Kind != KindCredits || e.Reason != "FREE_QUOTES_SPENT" || e.Retryable {
+		t.Fatalf("%d requests, waits %v, %+v", len(p.seen()), w.list(), e)
+	}
+	p = plant(t, reply{status: 429, body: rpcErr(-32005, "this month's quotes of your plan are used up", "QUOTES_SPENT", nil), header: map[string]string{"Retry-After-Ms": "600"}}, reply{body: ok(`{"quoteId":"q1"}`)})
+	c, w = testClient(t, p, nil)
+	q, err := c.Quote(context.Background(), ask)
+	if err != nil || q.QuoteID != "q1" || len(p.seen()) != 2 || !sameWaits(w.list(), ms(600)) {
+		t.Fatalf("%+v %v, %d requests, waits %v", q, err, len(p.seen()), w.list())
+	}
+}
+
 func TestCase04PreflightAt200IsANodeError(t *testing.T) {
 	p := plant(t, reply{body: rpcErr(-32002, "Transaction simulation failed", "", nil)})
 	c, _ := testClient(t, p, nil)

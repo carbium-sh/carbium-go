@@ -414,7 +414,7 @@ func TestTheBalanceAnswersRunwaySecsInSecondsOrNil(t *testing.T) {
 // served) and the plan; the balance may answer unlimited (carbium.sh, 13 Dec).
 func TestQuoteUsageReadsRefusedByRespBytesPeakAndPlanAndTheBalanceUnlimited(t *testing.T) {
 	s := serve(t,
-		answer{status: 200, body: `{"hours_span":1,"hours_known":1,"unknown":[],"lines":[{"method":"quote","upstream":"","calls":0,"failed":0,"refused":3,"refused_by":{"rate":3},"credits_charged":0,"resp_bytes":0,"p50_ms":null,"p99_ms":null}],"peak":{"rps":0,"at":null,"tried_rps":3,"by_method":{"quote":3}},"plan":{"name":"free","rps":null}}`},
+		answer{status: 200, body: `{"hours_span":1,"hours_known":1,"unknown":[],"lines":[{"method":"quote","upstream":"","calls":0,"failed":0,"refused":3,"refused_by":{"rate":3},"credits_charged":0,"resp_bytes":0,"p50_ms":null,"p99_ms":null}],"peak":{"rps":0,"at":null,"tried_rps":3,"by_method":{"quote":3}},"plan":{"name":"free","rps":null},"month":{"used":41,"limit":1300000,"added_left":0,"resets_at":"2027-02-01T00:00:00Z","applies_from":null}}`},
 		answer{status: 200, body: `{"granted":0,"used":0,"remaining":0,"runway_secs":null,"unlimited":true}`},
 	)
 	c, _ := New(acctKey, &Options{BaseURL: s.srv.URL})
@@ -422,6 +422,9 @@ func TestQuoteUsageReadsRefusedByRespBytesPeakAndPlanAndTheBalanceUnlimited(t *t
 	q, err := c.Usage.Quote(ctx, UsageQuoteQuery{})
 	if err != nil || q.Lines[0].RefusedBy["rate"] != 3 || q.Peak == nil || q.Peak.At != "" || q.Peak.TriedRPS != 3 || q.Plan == nil || q.Plan.Name != "free" || q.Plan.RPS != nil {
 		t.Fatalf("%+v %v", q, err)
+	}
+	if m := q.Month; m == nil || m.Used != 41 || m.Limit == nil || *m.Limit != 1300000 || m.ResetsAt != "2027-02-01T00:00:00Z" || m.AppliesFrom != nil {
+		t.Fatalf("%+v", m)
 	}
 	if l := q.Lines[0]; l.FailedBy != nil || l.UtcDay != "" || l.KeyID != nil { // an older answer has none of the three
 		t.Fatalf("%+v", l)

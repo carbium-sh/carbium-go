@@ -108,7 +108,7 @@ type Schema struct {
 	raw        []byte
 }
 
-var known = []string{"$ref", "type", "format", "enum", "properties", "required", "items", "minItems", "anyOf", "oneOf", "allOf", "additionalProperties", "description", "title", "example"}
+var known = []string{"$ref", "type", "format", "enum", "properties", "required", "items", "minItems", "maxItems", "const", "default", "maximum", "minimum", "anyOf", "oneOf", "allOf", "additionalProperties", "description", "title", "example"}
 
 func (s *Schema) UnmarshalJSON(b []byte) error {
 	type plain Schema

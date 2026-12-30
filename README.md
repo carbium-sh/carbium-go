@@ -90,6 +90,10 @@ one in a loop.
 With a key, the quote plane needs the account's quote module (free plan) and the quote scope on the key. With no key
 it answers at the limit above.
 
+From 1 January 2027 every quote plan has a number of quotes a month (https://carbium.sh/pricing.md). Past it the free plan
+answers 402 with `Reason` `FREE_QUOTES_SPENT` until the 1st of the next month, 00:00 UTC, and a paid plan goes on at up to
+10 calls a second, above that 429 `QUOTES_SPENT`. The account client's `Usage.Quote` says in `Month` how many are used.
+
 ```go
 q, err := c.Quote(ctx, carbium.QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn: "100000000", SlippageBps: 50})
 swap, err := c.Swap(ctx, carbium.SwapParams{QuoteID: q.QuoteID, UserPubkey: wallet})
@@ -141,6 +145,10 @@ it.
 A quote with no route under `MaxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same
 answer.
 
+Carbium's router fee depends on the pair: 0 between USDC and USDT and when SOL or USDC buys SPDR, 0.02% between SOL and
+USDC and between any other two of USDC, USDT, PYUSD, USDG, USD1 and USDS, 0.05% for every other pair. `PlatformFee` in the
+quote names it, and is nil when it is 0.
+
 Name the wallet that will sign in `UserPubkey`: a wallet on Carbium's fee list is quoted with no router fee
 (`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `USD: carbium.Ptr(true)`
 adds `SrcAmountUSD` and `DstAmountUSD`, or `USDUnavailable`.
@@ -173,7 +181,7 @@ ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint
 not waited for: the error comes back at once with it in `RetryAfter`; at most 4 attempts unless the published row
 says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s
 that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not
-configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits exhausted), 403, bad params
+configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits, or the free plan's quotes of the month, used up), 403, bad params
 (apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried unless it names a
 token filter: then check the address, the commitment and the pagination token), unknown methods and every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
 lowers the attempt count. Each attempt times out after 100 s by default. In a batch, only an element that failed with
