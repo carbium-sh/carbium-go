@@ -80,11 +80,11 @@ var tsRoutes = map[string][]string{
 		"POST /v1/webhooks", "PATCH /v1/webhooks/{id}", "DELETE /v1/webhooks/{id}", "POST /v1/webhooks/{id}/rotate",
 		"POST /v1/webhooks/{id}/test", "GET /v1/usage", "GET /v1/keys/usage", "GET /v1/keys/load", "GET /v1/usage/hourly",
 		"GET /v1/usage/latency", "GET /v1/usage/quote", "GET /v1/account", "GET /v1/balance", "GET /v1/invoices", "GET /v1/payments", "GET /v1/modules",
-		"GET /v1/billing/crypto-intent/{id}", "POST /v1/modules/{module}", "GET /v1/api-key", "GET /v1/account/api-keys/{id}/activity"},
+		"GET /v1/billing/crypto-intent/{id}", "POST /v1/modules/{module}", "POST /v1/partners", "GET /v1/api-key", "GET /v1/account/api-keys/{id}/activity"},
 	"Session": {"POST /v1/account/api-keys", "GET /v1/account/api-keys", "DELETE /v1/account/api-keys/{id}", "GET /v1/keys",
 		"POST /v1/keys/{id}/secret", "POST /v1/modules/{module}", "DELETE /v1/modules/{module}", "POST /v1/account/link-wallet",
 		"POST /v1/account/link-wallet", "POST /v1/logout"},
-	"Public": {"GET /v1/terms", "GET /v1/plans", "GET /v1/signup/challenge", "POST /v1/login/pin", "POST /v1/login/pin/verify",
+	"Public": {"GET /v1/terms", "GET /v1/plans", "GET /v1/partners", "POST /v1/partners", "GET /v1/signup/challenge", "POST /v1/login/pin", "POST /v1/login/pin/verify",
 		"POST /v1/auth/wallet", "POST /v1/auth/wallet"},
 }
 
@@ -113,9 +113,14 @@ func TestEveryCallMirrorsTheTypeScriptModuleAndSendsItsRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	public := map[string]func() error{
-		"Terms":           func() error { _, err := Terms(context.Background(), opts); return err },
-		"Plans":           func() error { _, err := Plans(context.Background(), opts); return err },
-		"SignupChallenge": func() error { _, err := SignupChallenge(context.Background(), opts); return err },
+		"Terms":            func() error { _, err := Terms(context.Background(), opts); return err },
+		"Plans":            func() error { _, err := Plans(context.Background(), opts); return err },
+		"SignupChallenge":  func() error { _, err := SignupChallenge(context.Background(), opts); return err },
+		"PartnerQuestions": func() error { _, err := PartnerQuestions(context.Background(), opts); return err },
+		"RequestPartnership": func() error {
+			_, err := RequestPartnership(context.Background(), PartnersRequest{}, opts)
+			return err
+		},
 		"PinStart": func() error {
 			_, err := PinStart(context.Background(), SignupPinStartReq{Email: "a@example.com"}, opts)
 			return err
@@ -195,8 +200,8 @@ func TestEveryCallMirrorsTheTypeScriptModuleAndSendsItsRoute(t *testing.T) {
 			}
 		}
 	}
-	if len(Routes()) != 50 {
-		t.Errorf("%d calls, want 33 + 10 + 7", len(Routes()))
+	if len(Routes()) != 53 {
+		t.Errorf("%d calls, want 34 + 10 + 9", len(Routes()))
 	}
 }
 
@@ -456,5 +461,79 @@ func TestQuoteUsageByKeyReadsTheDayTheKeyAndWhyCallsFailed(t *testing.T) {
 	}
 	if q.Lines[1].KeyID != nil || q.Lines[2].KeyID != nil || q.Lines[2].UtcDay != "2026-12-26" {
 		t.Fatalf("%+v", q.Lines[1:])
+	}
+}
+
+func TestPartnerQuestionsReadChoicesAndWhen(t *testing.T) {
+	s := serve(t, answer{status: 200, body: `{"version":1,"common":[{"id":"name","label":"Name","type":"short","required":true,"max":80}],"kinds":[{"id":"k","name":"K","heading":"H","fields":[
+		{"id":"audit","label":"Audit","type":"one","required":true,"choices":[{"id":"yes","label":"Yes"},{"id":"no","label":"No"}]},
+		{"id":"audit_url","label":"Link","type":"url","required":true,"when":{"field":"audit","is":["yes"]}}]}]}`})
+	q, err := PartnerQuestions(context.Background(), &Options{BaseURL: s.srv.URL})
+	if err != nil || q.Version != 1 || len(q.Common) != 1 || *q.Common[0].Max != 80 || len(q.Kinds) != 1 || q.Kinds[0].ID != "k" || len(q.Kinds[0].Fields) != 2 {
+		t.Fatalf("%+v %v", q, err)
+	}
+	choice, asked := q.Kinds[0].Fields[0], q.Kinds[0].Fields[1]
+	if len(choice.Choices) != 2 || choice.Choices[1] != (PartnersFieldChoice{ID: "no", Label: "No"}) || choice.When != nil {
+		t.Fatalf("%+v", choice)
+	}
+	if asked.When == nil || asked.When.Field != "audit" || !reflect.DeepEqual(asked.When.Is, []string{"yes"}) {
+		t.Fatalf("%+v", asked)
+	}
+}
+
+func TestAPartnerRequestSendsTheDetailsAsGivenAndReadsThe202(t *testing.T) {
+	s := serve(t, answer{status: 202, body: `{"id":"6f1c1b7e-6f0f-4a53-9a0e-2f1f6f1d8f10","reference":"6f1c1b7e","kind":"k"}`})
+	opts := &Options{BaseURL: s.srv.URL}
+	c, err := New(acctKey, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := PartnersRequest{ID: "6f1c1b7e-6f0f-4a53-9a0e-2f1f6f1d8f10", Kind: "k", Name: "Ada", Email: "ada@example.com", Company: "Example Labs", Message: "Hello",
+		Details: map[string]any{"audit": "yes", "program_ids": []string{"A", "B"}}}
+	want := PartnersStored{ID: req.ID, Reference: "6f1c1b7e", Kind: "k"}
+	if got, err := c.Partners.Request(context.Background(), req); err != nil || *got != want {
+		t.Fatalf("%+v %v", got, err)
+	}
+	req.Pow = &SignupPowInput{Challenge: "c", Nonce: 7}
+	if got, err := RequestPartnership(context.Background(), req, opts); err != nil || *got != want {
+		t.Fatalf("%+v %v", got, err)
+	}
+	body := `{"id":"6f1c1b7e-6f0f-4a53-9a0e-2f1f6f1d8f10","kind":"k","name":"Ada","email":"ada@example.com","company":"Example Labs","message":"Hello","details":{"audit":"yes","program_ids":["A","B"]}`
+	sent := s.seen()
+	if len(sent) != 2 || sent[0].verb != "POST" || sent[0].path != "/v1/partners" || sent[0].auth != "Bearer "+acctKey || string(sent[0].body) != body+"}" {
+		t.Fatalf("%+v", sent)
+	}
+	if sent[1].auth != "" || string(sent[1].body) != body+`,"pow":{"challenge":"c","nonce":7}}` {
+		t.Fatalf("%+v", sent[1])
+	}
+}
+
+func TestAPartnerRequestSaysWhichAnswerIsWrongAndIsNeverSentAgain(t *testing.T) {
+	s := serve(t,
+		answer{status: 400, body: `{"error":"bad_request","message":"Message: an answer is needed","code":"required","field":"message","reason":"an answer is needed"}`},
+		answer{status: 503, body: `{"error":"unavailable","message":"try again"}`},
+	)
+	c, err := New(acctKey, &Options{BaseURL: s.srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Partners.Request(context.Background(), PartnersRequest{})
+	var e *carbium.Error
+	var wrong struct{ Code, Field, Reason string }
+	if !errors.As(err, &e) || e.HTTPStatus != 400 || e.ErrorCode != "bad_request" || e.Retryable || json.Unmarshal(e.Data, &wrong) != nil {
+		t.Fatalf("%+v", err)
+	}
+	if wrong.Code != "required" || wrong.Field != "message" || wrong.Reason != "an answer is needed" {
+		t.Fatalf("%+v", wrong)
+	}
+	if _, err = c.Partners.Request(context.Background(), PartnersRequest{}); !errors.As(err, &e) || e.HTTPStatus != 503 {
+		t.Fatalf("%+v", err)
+	}
+	sent := s.seen()
+	if len(sent) != 2 {
+		t.Fatalf("a 503 was sent again: %d requests, want 2", len(sent))
+	}
+	if !strings.HasSuffix(string(sent[0].body), `"details":{}}`) { // required: no answers go as {}, never as null
+		t.Fatalf("%s", sent[0].body)
 	}
 }

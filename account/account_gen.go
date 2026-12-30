@@ -52,6 +52,7 @@ var routes = []Route{
 	{Client: "Client", Group: "Account", Name: "Modules", Verb: "GET", Path: "/v1/modules", Scope: "account:read"},
 	{Client: "Client", Group: "Account", Name: "CryptoIntent", Verb: "GET", Path: "/v1/billing/crypto-intent/{id}", Scope: "account:read"},
 	{Client: "Client", Group: "Modules", Name: "EnableFree", Verb: "POST", Path: "/v1/modules/{module}", Scope: "modules:write"},
+	{Client: "Client", Group: "Partners", Name: "Request", Verb: "POST", Path: "/v1/partners", Scope: ""},
 	{Client: "Client", Group: "", Name: "Self", Verb: "GET", Path: "/v1/api-key", Scope: ""},
 	{Client: "Client", Group: "", Name: "Activity", Verb: "GET", Path: "/v1/account/api-keys/{id}/activity", Scope: ""},
 	{Client: "Session", Group: "", Name: "CreateAccountAPIKey", Verb: "POST", Path: "/v1/account/api-keys", Scope: ""},
@@ -66,6 +67,8 @@ var routes = []Route{
 	{Client: "Session", Group: "", Name: "Logout", Verb: "POST", Path: "/v1/logout", Scope: ""},
 	{Client: "Public", Group: "", Name: "Terms", Verb: "GET", Path: "/v1/terms", Scope: ""},
 	{Client: "Public", Group: "", Name: "Plans", Verb: "GET", Path: "/v1/plans", Scope: ""},
+	{Client: "Public", Group: "", Name: "PartnerQuestions", Verb: "GET", Path: "/v1/partners", Scope: ""},
+	{Client: "Public", Group: "", Name: "RequestPartnership", Verb: "POST", Path: "/v1/partners", Scope: ""},
 	{Client: "Public", Group: "", Name: "SignupChallenge", Verb: "GET", Path: "/v1/signup/challenge", Scope: ""},
 	{Client: "Public", Group: "", Name: "PinStart", Verb: "POST", Path: "/v1/login/pin", Scope: ""},
 	{Client: "Public", Group: "", Name: "PinVerify", Verb: "POST", Path: "/v1/login/pin/verify", Scope: ""},
@@ -82,6 +85,9 @@ type Keys struct{ c *Client }
 // Modules groups the modules calls of an account API key.
 type Modules struct{ c *Client }
 
+// Partners groups the partners calls of an account API key.
+type Partners struct{ c *Client }
+
 // Usage groups the usage calls of an account API key.
 type Usage struct{ c *Client }
 
@@ -92,6 +98,7 @@ func (c *Client) wire() {
 	c.Account = &Records{c}
 	c.Keys = &Keys{c}
 	c.Modules = &Modules{c}
+	c.Partners = &Partners{c}
 	c.Usage = &Usage{c}
 	c.Webhooks = &Webhooks{c}
 }
@@ -166,7 +173,7 @@ type KeysScopeReq struct {
 	Scope []string `json:"scope"` // each one of: rpc, ws, grpc, quote, das
 }
 
-// MarshalJSON sends a nil list as [].
+// MarshalJSON sends a nil list as [] and a nil map as {}.
 func (r KeysScopeReq) MarshalJSON() ([]byte, error) {
 	type plain KeysScopeReq
 	if r.Scope == nil {
@@ -186,7 +193,7 @@ type KeysCapsReq struct {
 	PerMethodCaps []KeysMethodCapInput `json:"per_method_caps"`
 }
 
-// MarshalJSON sends a nil list as [].
+// MarshalJSON sends a nil list as [] and a nil map as {}.
 func (r KeysCapsReq) MarshalJSON() ([]byte, error) {
 	type plain KeysCapsReq
 	if r.PerMethodCaps == nil {
@@ -207,7 +214,7 @@ type KeysAllowlistReq struct {
 	IPAllow []string `json:"ip_allow"`
 }
 
-// MarshalJSON sends a nil list as [].
+// MarshalJSON sends a nil list as [] and a nil map as {}.
 func (r KeysAllowlistReq) MarshalJSON() ([]byte, error) {
 	type plain KeysAllowlistReq
 	if r.IPAllow == nil {
@@ -284,7 +291,7 @@ type WebhooksCreateReq struct {
 	AuthHeader *string  `json:"auth_header,omitempty"`
 }
 
-// MarshalJSON sends a nil list as [].
+// MarshalJSON sends a nil list as [] and a nil map as {}.
 func (r WebhooksCreateReq) MarshalJSON() ([]byte, error) {
 	type plain WebhooksCreateReq
 	if r.Addresses == nil {
@@ -620,6 +627,43 @@ type ModulesAddReq struct {
 	Plan *string `json:"plan,omitempty"`
 }
 
+// PartnersRequest is the description's partners.Request.
+type PartnersRequest struct {
+	ID      string          `json:"id"`
+	Kind    string          `json:"kind"`
+	Name    string          `json:"name"`
+	Email   string          `json:"email"`
+	Company string          `json:"company"`
+	Website *string         `json:"website,omitempty"`
+	Handle  *string         `json:"handle,omitempty"`
+	Message string          `json:"message"`
+	Details map[string]any  `json:"details"`
+	Source  *string         `json:"source,omitempty"`
+	Pow     *SignupPowInput `json:"pow,omitempty"`
+}
+
+// MarshalJSON sends a nil list as [] and a nil map as {}.
+func (r PartnersRequest) MarshalJSON() ([]byte, error) {
+	type plain PartnersRequest
+	if r.Details == nil {
+		r.Details = map[string]any{}
+	}
+	return json.Marshal(plain(r))
+}
+
+// SignupPowInput is the description's signup.PowInput.
+type SignupPowInput struct {
+	Challenge string `json:"challenge"`
+	Nonce     int64  `json:"nonce"`
+}
+
+// PartnersStored is the description's partners.Stored.
+type PartnersStored struct {
+	ID        string `json:"id"`
+	Reference string `json:"reference"`
+	Kind      string `json:"kind"`
+}
+
 // AccountKeysKeyView is the description's account_keys.KeyView.
 type AccountKeysKeyView struct {
 	APIKeyID   int64    `json:"api_key_id"`
@@ -691,12 +735,6 @@ type WalletLinkReq struct {
 	TermsVersion *string         `json:"terms_version,omitempty"`
 }
 
-// SignupPowInput is the description's signup.PowInput.
-type SignupPowInput struct {
-	Challenge string `json:"challenge"`
-	Nonce     int64  `json:"nonce"`
-}
-
 // WalletChallengeResp is the description's wallet.ChallengeResp.
 type WalletChallengeResp struct {
 	NonceToken string `json:"nonce_token"`
@@ -737,6 +775,49 @@ type BillingPlan struct {
 	Recurring   bool   `json:"recurring"`
 	Card        bool   `json:"card"`
 	CreditGrant *int64 `json:"credit_grant"`
+}
+
+// PartnersQuestions is the description's partners.Questions.
+type PartnersQuestions struct {
+	Version int64           `json:"version"`
+	Common  []PartnersField `json:"common"`
+	Kinds   []PartnersKind  `json:"kinds"`
+}
+
+// PartnersField is the description's partners.Field.
+type PartnersField struct {
+	ID          string                `json:"id"`
+	Label       string                `json:"label"`
+	Type        string                `json:"type"`
+	Required    bool                  `json:"required"`
+	OptionalFor []string              `json:"optional_for,omitempty"`
+	Min         *int64                `json:"min,omitempty"`
+	Max         *int64                `json:"max,omitempty"`
+	MaxItems    *int64                `json:"max_items,omitempty"`
+	When        *PartnersFieldWhen    `json:"when,omitempty"`
+	Choices     []PartnersFieldChoice `json:"choices,omitempty"`
+	Alone       string                `json:"alone,omitempty"`
+	Last        *bool                 `json:"last,omitempty"`
+}
+
+// PartnersFieldWhen is the description's partners.Field.when.
+type PartnersFieldWhen struct {
+	Field string   `json:"field"`
+	Is    []string `json:"is"`
+}
+
+// PartnersFieldChoice is the description's partners.Field.choices[].
+type PartnersFieldChoice struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// PartnersKind is the description's partners.Kind.
+type PartnersKind struct {
+	ID      string          `json:"id"`
+	Name    string          `json:"name"`
+	Heading string          `json:"heading"`
+	Fields  []PartnersField `json:"fields"`
 }
 
 // SignupChallengeResp is the description's signup.ChallengeResp.
@@ -1119,6 +1200,16 @@ func (g *Modules) EnableFree(ctx context.Context, module string, req ModulesAddR
 	return &out, nil
 }
 
+// Request calls POST /v1/partners.
+func (g *Partners) Request(ctx context.Context, req PartnersRequest) (*PartnersStored, error) {
+	d := g.c.d
+	out, err := send[PartnersStored](ctx, d, "partners.Request", http.MethodPost, "/v1/partners", nil, req, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 // Self calls GET /v1/api-key.
 func (c *Client) Self(ctx context.Context) (*AccountKeysKeyView, error) {
 	d := c.d
@@ -1255,6 +1346,32 @@ func Plans(ctx context.Context, opts *Options) (*BillingPlansResp, error) {
 		return nil, err
 	}
 	out, err := send[BillingPlansResp](ctx, d, "Plans", http.MethodGet, "/v1/plans", nil, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// PartnerQuestions calls GET /v1/partners.
+func PartnerQuestions(ctx context.Context, opts *Options) (*PartnersQuestions, error) {
+	d, err := public(opts)
+	if err != nil {
+		return nil, err
+	}
+	out, err := send[PartnersQuestions](ctx, d, "PartnerQuestions", http.MethodGet, "/v1/partners", nil, nil, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// RequestPartnership calls POST /v1/partners.
+func RequestPartnership(ctx context.Context, req PartnersRequest, opts *Options) (*PartnersStored, error) {
+	d, err := public(opts)
+	if err != nil {
+		return nil, err
+	}
+	out, err := send[PartnersStored](ctx, d, "RequestPartnership", http.MethodPost, "/v1/partners", nil, req, 0)
 	if err != nil {
 		return nil, err
 	}

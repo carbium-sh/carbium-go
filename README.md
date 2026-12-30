@@ -301,13 +301,26 @@ secret := created.Secret.Reveal() // shown once: store it
 
 Groups: `Keys` (List, Create, Rotate, Revoke, Delete, Rename, SetScope, SetCaps, SetAllowlist, SetLimits),
 `Webhooks` (List, Get, Deliveries, Create, Update, Delete, RotateSecret, Test), `Usage` (Daily, PerKey, Load, Hourly,
-Latency, Quote), `Account` (Get, Balance, Invoices, Payments, Modules, CryptoIntent), `Modules.EnableFree`, `Self`,
-`Activity`. A key or secret the service shows once comes back as `carbium.Secret`, which prints as a placeholder;
-`Reveal` returns it. `account.Session` and the sign-in functions cover the dashboard session calls. Payments, plan
+Latency, Quote), `Account` (Get, Balance, Invoices, Payments, Modules, CryptoIntent), `Modules.EnableFree`,
+`Partners.Request`, `Self`, `Activity`. A key or secret the service shows once comes back as `carbium.Secret`, which
+prints as a placeholder; `Reveal` returns it. `account.Session` and the sign-in functions cover the dashboard session calls. Payments, plan
 changes and closing the account stay on the dashboard.
 
 `Usage.Quote` with `Group: "key"` answers one line per day, service key and kind of call: `KeyID` says which key used the
 quotes, `FailedBy` why calls failed (`lamports_short: 19`). `KeyID` is nil for a key rotated or deleted since.
+
+A partner request goes to Carbium in your name, so read it before you send it. The same `ID` sent again makes no second request.
+
+```go
+import "github.com/carbium-sh/carbium-go/account"
+q, err := account.PartnerQuestions(ctx, nil) // q.Common is asked of everybody, q.Kinds[0].Fields of the first kind
+a, err := account.New(os.Getenv("CARBIUM_ACCOUNT_KEY"), nil)
+id := os.Getenv("PARTNER_REQUEST_ID") // a UUID you make, a new one when an answer changes (Go 1.27's uuid package or github.com/google/uuid)
+sent, err := a.Partners.Request(ctx, account.PartnersRequest{ID: id, Kind: "other", Name: "Ada Example", Email: "ada@example.com",
+	Company: "Example Labs", Message: "We would like to show your quotes in our app.", Details: map[string]any{"subject": "Quotes in our app"}})
+```
+A 400 names the first wrong answer: `Data` of the error holds its `code`, `field` and `reason`. Without a key,
+`RequestPartnership` sends it with a solved `SignupChallenge` in `Pow`.
 
 ## DCA API
 

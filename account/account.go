@@ -1,7 +1,7 @@
 // Package account runs a Carbium account by API on carbium.sh: service keys and their policies, webhooks, usage
 // and the account's records, with an account API key (c_acct_…, made on the dashboard; keep it in
 // CARBIUM_ACCOUNT_KEY). Session holds a dashboard session for the calls an account key cannot make; the
-// package-level functions are the sign-in steps, which need no credential.
+// package-level functions are the sign-in steps and the partner form, which need no credential.
 //
 // No call costs credits. The account API allows 600 calls per 10 minutes per key. Nothing here is retried, because
 // creates are not safe to repeat: a 503, or a 429 with its Retry-After in Error.RetryAfter, comes back Retryable (back
@@ -58,6 +58,7 @@ type Client struct {
 	Usage    *Usage
 	Account  *Records
 	Modules  *Modules
+	Partners *Partners
 	d        *httpx.Doer
 	key      *carbium.Secret // behind a pointer, so a dereferenced client never prints it
 }
