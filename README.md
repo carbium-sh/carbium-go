@@ -1,5 +1,7 @@
 # carbium-go
 
+The guide in your language: [Español](https://carbium.sh/es/sdk/go) · [日本語](https://carbium.sh/ja/sdk/go) · [Português](https://carbium.sh/pt/sdk/go) · [한국어](https://carbium.sh/ko/sdk/go) · [简体中文](https://carbium.sh/zh/sdk/go) · [Bahasa Indonesia](https://carbium.sh/id/sdk/go) · [Deutsch](https://carbium.sh/de/sdk/go) · [Français](https://carbium.sh/fr/sdk/go) · [Italiano](https://carbium.sh/it/sdk/go)
+
 Typed Go client for Carbium's Solana services on [services.carbium.sh](https://carbium.sh): JSON-RPC (every served
 method, DAS included), the quote plane, WebSocket subscriptions, the account API, webhook signature checks, the DCA API
 on the dex, the token API, and Carbon Stream in its own module. Standard library only, plus one WebSocket package. Go
@@ -270,8 +272,8 @@ unary calls (`GetSlot`, `GetBlockHeight`, `GetLatestBlockhash`, `IsBlockhashVali
 
 ## Carbon Quotes (the quote plane over gRPC)
 
-`Quote`, `Swap`, `Prices` and `Health` can go over one gRPC connection to `services.carbium.sh:2053` in place of HTTP. One
-line changes; the methods, params, answers, errors and retries stay the same. It is a module of its own too:
+`Quote`, `Swap`, `Prices` and `Health` can go over one gRPC connection to `services.carbium.sh`, on port 443 like every
+other call. One line changes; the methods, params, answers, errors and retries stay the same. It is a module of its own too:
 `go get github.com/carbium-sh/carbium-go/quotes`.
 
 ```go
@@ -285,9 +287,9 @@ Make the client once and share it: it holds the connection. Every other method a
 and so does a call with a param the contract does not carry as it is written, such as the older name `Dexes`. With
 `Options.Endpoint` set to another host nothing goes over gRPC, so a key stays with the host it was
 given for; `quotes.Transport` takes a gRPC `Endpoint` of your own (a local stand-in, say) and the `Base` transport for the
-rest. The messages come from `spec/quotes.proto`, the contract at
-https://carbium.sh/proto/carbium/quotes/v1/quotes.proto, under a private proto name, so your own generated copy fits in the
-same program.
+rest. The service also answers on port 2053: `Endpoint: "https://services.carbium.sh:2053"`. The messages come from
+`spec/quotes.proto`, the contract at https://carbium.sh/proto/carbium/quotes/v1/quotes.proto, under a private proto name, so
+your own generated copy fits in the same program.
 
 ## Webhooks
 

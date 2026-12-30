@@ -1,5 +1,5 @@
 // Package quotes sends a carbium.Client's quote, swap, prices and health calls over Carbon Quotes, the gRPC form of the
-// quote plane on services.carbium.sh:2053. It sits under the client as its HTTP transport:
+// quote plane on services.carbium.sh. It sits under the client as its HTTP transport:
 //
 //	c, err := carbium.NewClient(key, &carbium.Options{HTTPClient: quotes.HTTPClient()})
 //
@@ -37,7 +37,7 @@ import (
 )
 
 // DefaultEndpoint is where a Transport dials unless its Endpoint says otherwise.
-const DefaultEndpoint = "https://services.carbium.sh:2053"
+const DefaultEndpoint = "https://services.carbium.sh"
 
 const (
 	service      = "/carbium.quotes.v1.CarbonQuotes/"
@@ -60,7 +60,7 @@ func HTTPClient() *http.Client { return &http.Client{Transport: &Transport{}} }
 type Transport struct {
 	// Base carries every other request. Default http.DefaultTransport.
 	Base http.RoundTripper
-	// Endpoint defaults to https://services.carbium.sh:2053, used only for a client of services.carbium.sh. When it is
+	// Endpoint defaults to https://services.carbium.sh, used only for a client of services.carbium.sh. When it is
 	// set, the quote calls of any client go to it, with that client's key.
 	Endpoint string
 

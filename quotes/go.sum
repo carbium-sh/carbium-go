@@ -1,5 +1,5 @@
-github.com/carbium-sh/carbium-go v0.2.8 h1:UtYQK+DpuNMaWy75oJCKE/qPNW9tNZXSQtgo8Fj0qGQ=
-github.com/carbium-sh/carbium-go v0.2.8/go.mod h1:AzzfpRzYj2nGWMrREWKZhKQ7iLXWXKtiqaMgEE8rgl4=
+github.com/carbium-sh/carbium-go v0.2.12 h1:vK9/s8wIuCINf7AfvyE8hV/sxUqAJcuCstzp0G5j61o=
+github.com/carbium-sh/carbium-go v0.2.12/go.mod h1:AzzfpRzYj2nGWMrREWKZhKQ7iLXWXKtiqaMgEE8rgl4=
 github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNUA=
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/golang/protobuf v1.5.4 h1:i7eJL8qZTpSEXOPTxNKhASYpMn+8e5Q6AdndVa1dWek=

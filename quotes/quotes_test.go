@@ -731,7 +731,7 @@ func TestABadEndpointIsRefusedBeforeACall(t *testing.T) {
 			t.Errorf("%s: %v", endpoint, err)
 		}
 	}
-	if u, err := url.Parse(DefaultEndpoint); err != nil || carbium.CheckEndpoint(DefaultEndpoint, "https") != nil || u.Port() != "2053" {
+	if u, err := url.Parse(DefaultEndpoint); err != nil || carbium.CheckEndpoint(DefaultEndpoint, "https") != nil || u.Host != "services.carbium.sh" {
 		t.Error("the default endpoint")
 	}
 }

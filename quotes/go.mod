@@ -3,7 +3,7 @@ module github.com/carbium-sh/carbium-go/quotes
 go 1.26.0
 
 require (
-	github.com/carbium-sh/carbium-go v0.2.8
+	github.com/carbium-sh/carbium-go v0.2.12
 	golang.org/x/net v0.64.0
 	google.golang.org/grpc v1.85.0
 	google.golang.org/protobuf v1.36.12
