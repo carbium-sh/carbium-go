@@ -33,3 +33,25 @@ jobs:
       - name: stream types match the pinned upstream protos
         working-directory: stream/internal/protogen
         run: go test -count=1 . && go run . ../../geyserpb && git diff --exit-code
+      - name: quotes module
+        working-directory: quotes
+        run: |
+          go mod download && go mod verify
+          go vet ./...
+          go test -count=1 -race ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - name: quotes types match the contract
+        working-directory: quotes/internal/protogen
+        run: go run . ../../../spec/quotes.proto ../quotespb && git diff --exit-code
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: carbium-sh/spec
+          path: spec-repo
+          persist-credentials: false
+      - run: cmp spec/quotes.proto spec-repo/proto/carbium/quotes/v1/quotes.proto && cmp spec/quotes-cases.json spec-repo/quotes-cases.json
