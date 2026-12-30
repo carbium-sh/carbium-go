@@ -17,7 +17,8 @@ const (
 	// KindAuth: 401 or 403. The key is unknown, suspended or revoked, lacks the plane or module, or the address is
 	// not allowed. Also a key of the wrong shape, refused before any call.
 	KindAuth ErrorKind = "auth"
-	// KindCredits: 402, credits exhausted. Waiting never helps.
+	// KindCredits: 402. The credits are used up, or, with Reason FREE_QUOTES_SPENT, the free quote plan's quotes of this
+	// month. Sending again does not help.
 	KindCredits ErrorKind = "credits"
 	// KindRateLimit: 429, a rate, slot or load refusal, or credits still loading. Waiting helps.
 	KindRateLimit ErrorKind = "rate_limit"

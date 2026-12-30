@@ -90,11 +90,17 @@ one in a loop.
 With a key, the quote plane needs the account's quote module (free plan) and the quote scope on the key. With no key
 it answers at the limit above.
 
+From 1 January 2027 every quote plan has a number of quotes a month (https://carbium.sh/pricing.md). Past it, `quote`
+and `prices` on the free plan answer 402 with `Reason` `FREE_QUOTES_SPENT` until the 1st of the next month, 00:00 UTC,
+or until you take a paid quote plan. On a paid plan they go on at up to 10 a second, once the quotes you added are used
+too, and above that answer 429 `QUOTES_SPENT`. The account client's `Usage.Quote` says in `Month` how many are used.
+
 ```go
 q, err := c.Quote(ctx, carbium.QuoteParams{SrcMint: sol, DstMint: usdc, AmountIn: "100000000", SlippageBps: 50})
 swap, err := c.Swap(ctx, carbium.SwapParams{QuoteID: q.QuoteID, UserPubkey: wallet})
 // swap.Transaction is one unsigned v0 transaction, base64; your wallet is its only signer.
-// Sign it with your own wallet library, then:
+// Sign it with your own wallet library, such as github.com/gagliardetto/solana-go
+// (solana.TransactionFromBase64, tx.Sign, tx.ToBase64), then:
 sig, err := c.SendTransaction(ctx, signedBase64, &carbium.SendTransactionConfig{Encoding: carbium.BinaryEncodingBase64, SkipPreflight: carbium.Ptr(true)})
 ```
 
@@ -140,6 +146,11 @@ it.
 A quote with no route under `MaxAccounts` answers `-32055` (kind `route`): change the ask, a retry gives the same
 answer.
 
+Carbium's router fee depends on the pair: 0 between USDC and USDT and when SOL or USDC buys SPDR
+(`SPDRqi64yCd5seujmhHs6sdzCkkS5BqgJ4BN3arDDWA`), 0.02% between SOL and USDC and between any other two of USDC, USDT,
+PYUSD, USDG, USD1 and USDS, 0.05% for every other pair. `PlatformFee` in the quote names it, and is nil when no fee is
+taken: also on a very small amount, and for some Token-2022 tokens.
+
 Name the wallet that will sign in `UserPubkey`: a wallet on Carbium's fee list is quoted with no router fee
 (`FeeSkipped` is `FeeSkippedWaived` and `PlatformFee` is nil) unless you ask an integrator fee. `USD: carbium.Ptr(true)`
 adds `SrcAmountUSD` and `DstAmountUSD`, or `USDUnavailable`.
@@ -172,7 +183,7 @@ ms doubling to 4 s, plus up to 250 ms of jitter; a hint is never cut, and a hint
 not waited for: the error comes back at once with it in `RetryAfter`; at most 4 attempts unless the published row
 says otherwise; a 500, 502, 503 or 504 on a read is retried (a 504 once), except a 502 `response too large`, a 504 `upstream_slow` and the 503s
 that say no quote service stands behind the endpoint (`quote upstream not configured`, `swap upstream not
-configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits exhausted), 403, bad params
+configured`, `quote plane upstream not configured`). `SendTransaction`, 401, 402 (credits, or the free plan's quotes of the month, used up), 403, bad params
 (apart from `GetTransactionsForAddress`'s `-32602` "the walk read no history", which is retried unless it names a
 token filter: then check the address, the commitment and the pagination token), unknown methods and every answer marked `retryable: false` are never retried. `Options{MaxAttempts: 1}` turns retries off; `MaxAttempts`
 lowers the attempt count. Each attempt times out after 100 s by default. In a batch, only an element that failed with
@@ -341,6 +352,9 @@ Body 51,200 bytes; batch 1 to 100 calls with at most two permit methods, one cal
 (`simulateTransaction`, `sendTransaction` with preflight) and two `getBlock` calls (the client refuses a batch over them
 before sending it, a request error with no code; the door's own answer to one is 400 `-32600` `BATCH_PERMIT_CAP`); DAS only with DAS; methods that never batch are refused in a batch; a method the services do not serve is refused before it is sent; token `Batch` up to 500
 mints.
+
+Every JSON-RPC call over HTTP names this package and its version in the header `solana-client` (`go/carbium-go@<version>`), so that we
+can count which versions are in use. It holds no key and nothing about your app.
 
 ## Working on this module
 
