@@ -73,6 +73,7 @@ var mappings = []mapping{
 	{op: "delete_v1_modules_module", client: "Session", name: "DisableModule"},
 	{op: "post_v1_account_link_wallet", client: "Session", name: "LinkWalletChallenge", step: "nonce", result: "wallet.ChallengeResp"},
 	{op: "post_v1_account_link_wallet", client: "Session", name: "LinkWallet", step: "link", result: "wallet.LinkedResp"},
+	{op: "patch_v1_account", client: "Session", name: "SetLanguage"},
 	{op: "post_v1_logout", client: "Session", name: "Logout"},
 
 	{op: "get_v1_terms", client: "Public", name: "Terms"},

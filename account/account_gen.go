@@ -64,6 +64,7 @@ var routes = []Route{
 	{Client: "Session", Group: "", Name: "DisableModule", Verb: "DELETE", Path: "/v1/modules/{module}", Scope: ""},
 	{Client: "Session", Group: "", Name: "LinkWalletChallenge", Verb: "POST", Path: "/v1/account/link-wallet", Scope: ""},
 	{Client: "Session", Group: "", Name: "LinkWallet", Verb: "POST", Path: "/v1/account/link-wallet", Scope: ""},
+	{Client: "Session", Group: "", Name: "SetLanguage", Verb: "PATCH", Path: "/v1/account", Scope: ""},
 	{Client: "Session", Group: "", Name: "Logout", Verb: "POST", Path: "/v1/logout", Scope: ""},
 	{Client: "Public", Group: "", Name: "Terms", Verb: "GET", Path: "/v1/terms", Scope: ""},
 	{Client: "Public", Group: "", Name: "Plans", Verb: "GET", Path: "/v1/plans", Scope: ""},
@@ -489,6 +490,7 @@ type SignupAccountFull struct {
 	Status    string              `json:"status"`
 	CreatedAt string              `json:"created_at"`
 	Tier      string              `json:"tier"`
+	Lang      *string             `json:"lang"`
 	Term      *SignupTermView     `json:"term"`
 	Payments  []SignupPaymentView `json:"payments"`
 }
@@ -629,17 +631,21 @@ type ModulesAddReq struct {
 
 // PartnersRequest is the description's partners.Request.
 type PartnersRequest struct {
-	ID      string          `json:"id"`
-	Kind    string          `json:"kind"`
-	Name    string          `json:"name"`
-	Email   string          `json:"email"`
-	Company string          `json:"company"`
-	Website *string         `json:"website,omitempty"`
-	Handle  *string         `json:"handle,omitempty"`
-	Message string          `json:"message"`
-	Details map[string]any  `json:"details"`
-	Source  *string         `json:"source,omitempty"`
-	Pow     *SignupPowInput `json:"pow,omitempty"`
+	ID            string          `json:"id"`
+	Kind          string          `json:"kind"`
+	Name          string          `json:"name"`
+	Email         string          `json:"email"`
+	Company       string          `json:"company"`
+	Website       *string         `json:"website,omitempty"`
+	Handle        *string         `json:"handle,omitempty"`
+	Sponsor       *string         `json:"sponsor,omitempty"`
+	SponsorPlan   *string         `json:"sponsor_plan,omitempty"`
+	SponsorMonths *string         `json:"sponsor_months,omitempty"`
+	SponsorUse    *string         `json:"sponsor_use,omitempty"`
+	Message       string          `json:"message"`
+	Details       map[string]any  `json:"details"`
+	Source        *string         `json:"source,omitempty"`
+	Pow           *SignupPowInput `json:"pow,omitempty"`
 }
 
 // MarshalJSON sends a nil list as [] and a nil map as {}.
@@ -733,6 +739,7 @@ type WalletLinkReq struct {
 	Signature    *string         `json:"signature,omitempty"`
 	Pow          *SignupPowInput `json:"pow,omitempty"`
 	TermsVersion *string         `json:"terms_version,omitempty"`
+	Lang         *string         `json:"lang,omitempty"`
 }
 
 // WalletChallengeResp is the description's wallet.ChallengeResp.
@@ -749,7 +756,18 @@ type WalletLinkedResp struct {
 	Status       string         `json:"status"`
 	CreatedAt    string         `json:"created_at"`
 	Tier         string         `json:"tier"`
+	Lang         *string        `json:"lang"`
 	SessionToken carbium.Secret `json:"session_token"`
+}
+
+// SignupLangReq is the description's signup.LangReq.
+type SignupLangReq struct {
+	Lang string `json:"lang"` // one of: en, es, ja, pt, ko, zh, id, de, fr, it
+}
+
+// SignupLangResp is the description's signup.LangResp.
+type SignupLangResp struct {
+	Lang string `json:"lang"`
 }
 
 // SignupTerms is the description's signup.Terms.
@@ -831,6 +849,7 @@ type SignupPinStartReq struct {
 	Email        string          `json:"email"`
 	Pow          *SignupPowInput `json:"pow"`
 	TermsVersion string          `json:"terms_version"`
+	Lang         *string         `json:"lang,omitempty"`
 }
 
 // SignupPinStartResp is the description's signup.PinStartResp.
@@ -843,6 +862,7 @@ type SignupPinVerifyReq struct {
 	PinToken     string  `json:"pin_token"`
 	Code         string  `json:"code"`
 	TermsVersion *string `json:"terms_version,omitempty"`
+	Lang         *string `json:"lang,omitempty"`
 }
 
 // SignupSessionResp is the description's signup.SessionResp.
@@ -859,6 +879,7 @@ type SignupAccountView struct {
 	Status    string  `json:"status"`
 	CreatedAt string  `json:"created_at"`
 	Tier      string  `json:"tier"`
+	Lang      *string `json:"lang"`
 }
 
 // WalletLoginReq is the description's wallet.LoginReq.
@@ -869,6 +890,7 @@ type WalletLoginReq struct {
 	Signature    *string         `json:"signature,omitempty"`
 	Pow          *SignupPowInput `json:"pow,omitempty"`
 	TermsVersion *string         `json:"terms_version,omitempty"`
+	Lang         *string         `json:"lang,omitempty"`
 }
 
 // List calls GET /v1/keys (keys:read).
@@ -1313,6 +1335,16 @@ func (s *Session) LinkWallet(ctx context.Context, req WalletLinkReq) (*WalletLin
 	d := s.d
 	req.Step = "link"
 	out, err := send[WalletLinkedResp](ctx, d, "LinkWallet", http.MethodPost, "/v1/account/link-wallet", nil, req, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// SetLanguage calls PATCH /v1/account.
+func (s *Session) SetLanguage(ctx context.Context, req SignupLangReq) (*SignupLangResp, error) {
+	d := s.d
+	out, err := send[SignupLangResp](ctx, d, "SetLanguage", http.MethodPatch, "/v1/account", nil, req, 0)
 	if err != nil {
 		return nil, err
 	}
