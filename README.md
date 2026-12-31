@@ -345,6 +345,9 @@ sent, err := a.Partners.Request(ctx, account.PartnersRequest{ID: id, Kind: "othe
 A 400 names the first wrong answer: `Data` of the error holds its `code`, `field` and `reason`. Without a key,
 `RequestPartnership` sends it with a solved `SignupChallenge` in `Pow`.
 
+To ask for a sponsored plan, set `Sponsor` to `carbium.Ptr("yes")` and fill `SponsorPlan`, `SponsorMonths` and
+`SponsorUse`. The choices are in `q.Common`.
+
 ## DCA API
 
 ```go

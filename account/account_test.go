@@ -83,7 +83,7 @@ var tsRoutes = map[string][]string{
 		"GET /v1/billing/crypto-intent/{id}", "POST /v1/modules/{module}", "POST /v1/partners", "GET /v1/api-key", "GET /v1/account/api-keys/{id}/activity"},
 	"Session": {"POST /v1/account/api-keys", "GET /v1/account/api-keys", "DELETE /v1/account/api-keys/{id}", "GET /v1/keys",
 		"POST /v1/keys/{id}/secret", "POST /v1/modules/{module}", "DELETE /v1/modules/{module}", "POST /v1/account/link-wallet",
-		"POST /v1/account/link-wallet", "POST /v1/logout"},
+		"POST /v1/account/link-wallet", "PATCH /v1/account", "POST /v1/logout"},
 	"Public": {"GET /v1/terms", "GET /v1/plans", "GET /v1/partners", "POST /v1/partners", "GET /v1/signup/challenge", "POST /v1/login/pin", "POST /v1/login/pin/verify",
 		"POST /v1/auth/wallet", "POST /v1/auth/wallet"},
 }
@@ -200,8 +200,8 @@ func TestEveryCallMirrorsTheTypeScriptModuleAndSendsItsRoute(t *testing.T) {
 			}
 		}
 	}
-	if len(Routes()) != 53 {
-		t.Errorf("%d calls, want 34 + 10 + 9", len(Routes()))
+	if len(Routes()) != 54 {
+		t.Errorf("%d calls, want 34 + 11 + 9", len(Routes()))
 	}
 }
 
@@ -301,6 +301,37 @@ func TestWalletStepsSendTheirStep(t *testing.T) {
 	sent := s.seen()
 	if string(sent[0].body) != `{"step":"challenge","wallet":"W"}` || !strings.HasPrefix(string(sent[1].body), `{"step":"verify","wallet":"W","nonce_token":"n","signature":"sig"`) {
 		t.Fatalf("%s | %s", sent[0].body, sent[1].body)
+	}
+}
+
+// Lang is nil until a language is chosen, and only a session sets it.
+func TestTheAccountReadsItsLanguageAndASessionSetsIt(t *testing.T) {
+	s := serve(t,
+		answer{status: 200, body: `{"account_id":1,"lang":null}`},
+		answer{status: 200, body: `{"account_id":1,"lang":"es"}`},
+		answer{status: 200, body: `{"lang":"es"}`},
+	)
+	opts := &Options{BaseURL: s.srv.URL}
+	c, err := New(acctKey, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := NewSession(carbium.Secret("session-token-for-tests"), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if a, err := c.Account.Get(ctx); err != nil || a.Lang != nil {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if a, err := c.Account.Get(ctx); err != nil || a.Lang == nil || *a.Lang != "es" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	if r, err := sess.SetLanguage(ctx, SignupLangReq{Lang: "es"}); err != nil || r.Lang != "es" {
+		t.Fatalf("%+v %v", r, err)
+	}
+	if sent := s.seen()[2]; sent.verb+" "+sent.path != "PATCH /v1/account" || sent.auth != "Bearer session-token-for-tests" || string(sent.body) != `{"lang":"es"}` {
+		t.Fatalf("%+v", sent)
 	}
 }
 
@@ -505,6 +536,23 @@ func TestAPartnerRequestSendsTheDetailsAsGivenAndReadsThe202(t *testing.T) {
 	}
 	if sent[1].auth != "" || string(sent[1].body) != body+`,"pow":{"challenge":"c","nonce":7}}` {
 		t.Fatalf("%+v", sent[1])
+	}
+}
+
+func TestAPartnerRequestAsksForASponsoredPlan(t *testing.T) {
+	s := serve(t, answer{status: 202, body: `{"id":"i","reference":"r","kind":"k"}`})
+	c, err := New(acctKey, &Options{BaseURL: s.srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := PartnersRequest{ID: "i", Kind: "k", Name: "Ada", Email: "ada@example.com", Company: "Example Labs", Message: "Hello",
+		Sponsor: carbium.Ptr("yes"), SponsorPlan: carbium.Ptr("buss"), SponsorMonths: carbium.Ptr("3"), SponsorUse: carbium.Ptr("Quotes in our app")}
+	if _, err := c.Partners.Request(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"id":"i","kind":"k","name":"Ada","email":"ada@example.com","company":"Example Labs","sponsor":"yes","sponsor_plan":"buss","sponsor_months":"3","sponsor_use":"Quotes in our app","message":"Hello","details":{}}`
+	if sent := s.seen(); len(sent) != 1 || string(sent[0].body) != want {
+		t.Fatalf("%+v", sent)
 	}
 }
 
